@@ -1,8 +1,6 @@
 //! What every harness's hook input means to Remi once that harness has parsed its own JSON.
 //!
-//! The rules here are ours, not any harness's: they hold for a payload that has not been written
-//! yet as much as for the two that have, which is why they live in one place rather than in each
-//! harness's module.
+//! These rules give all harness payloads the same meaning in Remi.
 
 use std::path::Path;
 

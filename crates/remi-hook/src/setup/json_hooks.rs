@@ -18,7 +18,7 @@ pub(super) struct Hook {
 
 impl Hook {
     /// This hook as it appears in the settings file, running `program`.
-    fn entry(&self, program: &Program, harness: Harness) -> HookEntry {
+    pub(super) fn entry(&self, program: &Program, harness: Harness) -> HookEntry {
         let arguments = format!(
             "signal {} --harness {}",
             cli_word(&self.signal),
@@ -27,7 +27,7 @@ impl Hook {
         HookEntry {
             event: self.event.to_owned(),
             matcher: self.matcher.map(str::to_owned),
-            command: format!("{} {arguments}", program.posix),
+            command: format!("{} {arguments}", program.command),
             command_windows: program
                 .windows
                 .as_ref()
@@ -71,6 +71,25 @@ pub struct Inspection {
     /// remi hooks in the file that `setup` wouldn't write: from an older version, or running a
     /// different copy of `remi-hook`.
     pub unexpected: Vec<HookEntry>,
+}
+
+impl Inspection {
+    pub(super) fn compare(expected: Vec<HookEntry>, found: Vec<HookEntry>) -> Self {
+        let missing = expected
+            .iter()
+            .filter(|hook| !found.contains(hook))
+            .cloned()
+            .collect();
+        let unexpected = found
+            .into_iter()
+            .filter(|hook| !expected.contains(hook))
+            .collect();
+        Self {
+            expected: expected.len(),
+            missing,
+            unexpected,
+        }
+    }
 }
 
 /// Makes the settings file at `path` hold exactly remi's hooks, running `hook_path`, and
@@ -123,24 +142,11 @@ pub fn inspect(
     let program = program(hook_path, harness)?;
     let settings = read_settings(path)?;
     let found = remi_hooks(&settings).map_err(|what| Error::shape(path, what))?;
-    let expected: Vec<HookEntry> = hooks
+    let expected = hooks
         .iter()
         .map(|hook| hook.entry(&program, harness))
         .collect();
-    let missing = expected
-        .iter()
-        .filter(|hook| !found.contains(hook))
-        .cloned()
-        .collect();
-    let unexpected = found
-        .into_iter()
-        .filter(|hook| !expected.contains(hook))
-        .collect();
-    Ok(Inspection {
-        expected: expected.len(),
-        missing,
-        unexpected,
-    })
+    Ok(Inspection::compare(expected, found))
 }
 
 /// Removes every remi hook, then every group and event list that only remi's hooks were in,
@@ -283,19 +289,18 @@ fn runs_remi_signal(command: &str) -> bool {
 }
 
 /// How a hook command names `remi-hook`, in each spelling the harness may run.
-struct Program {
-    /// The first word of a POSIX shell command: as it is when every character is safe,
-    /// otherwise in single quotes.
-    posix: String,
+pub(super) struct Program {
+    /// The executable as quoted for the shell that runs the hook's `command` field.
+    command: String,
     /// The same path for a harness that takes a Windows-only override, written plain. Codex
     /// runs a hook as `cmd.exe /d /c "<command>"`, and a command line whose first character is
-    /// a quote loses its program token to cmd's quote stripping, so the single-quoted `posix`
-    /// spelling never launches there. `None` for a harness with no such key.
+    /// a quote loses its program token to cmd's quote stripping. The POSIX spelling also
+    /// uses single quotes, which cmd treats literally. `None` for a harness with no override.
     windows: Option<String>,
 }
 
 /// `hook_path` as each harness spells it in a hook command.
-fn program(hook_path: &Path, harness: Harness) -> Result<Program, Error> {
+pub(super) fn program(hook_path: &Path, harness: Harness) -> Result<Program, Error> {
     let path = hook_path
         .to_str()
         .ok_or_else(|| Error::PathNotUtf8(hook_path.to_owned()))?;
@@ -303,7 +308,12 @@ fn program(hook_path: &Path, harness: Harness) -> Result<Program, Error> {
         && path
             .bytes()
             .all(|byte| byte.is_ascii_alphanumeric() || b"/._-+:@%,".contains(&byte));
-    let posix = if plain {
+    let command = if cfg!(windows) && harness == Harness::Antigravity {
+        if path.contains('%') {
+            return Err(Error::AntigravityWindowsPath(hook_path.to_owned()));
+        }
+        format!("\"{path}\"")
+    } else if plain {
         path.to_owned()
     } else {
         format!("'{}'", path.replace('\'', r"'\''"))
@@ -316,9 +326,9 @@ fn program(hook_path: &Path, harness: Harness) -> Result<Program, Error> {
         // Claude Code validates its settings against a schema that forbids unknown keys in a
         // hook entry, and a file that fails it stops Claude Code with a dialog at session
         // start. OpenCode is configured by plugin, not by this editor.
-        Harness::ClaudeCode | Harness::OpenCode | Harness::OhMyPi => None,
+        Harness::Antigravity | Harness::ClaudeCode | Harness::OpenCode | Harness::OhMyPi => None,
     };
-    Ok(Program { posix, windows })
+    Ok(Program { command, windows })
 }
 
 /// How `value` is spelled on the command line, so a hook command always names an event the
@@ -381,7 +391,11 @@ mod tests {
 
     #[test]
     fn quotes_a_program_path_only_when_it_needs_it() {
-        let quoted = |path: &str| program(Path::new(path), Harness::ClaudeCode).unwrap().posix;
+        let quoted = |path: &str| {
+            program(Path::new(path), Harness::ClaudeCode)
+                .unwrap()
+                .command
+        };
         assert_eq!(
             quoted("/home/u/.local/bin/remi-hook"),
             "/home/u/.local/bin/remi-hook"
@@ -406,7 +420,7 @@ mod tests {
         assert!(
             program(Path::new(path), Harness::Codex)
                 .unwrap()
-                .posix
+                .command
                 .starts_with('\'')
         );
     }
