@@ -14,18 +14,19 @@
 //! of the exact age they used to show — which is also what lets [`settled`] tell a menu that needs
 //! rebuilding from one that does not.
 
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use remi_core::record::{HarnessId, SessionId};
 use remi_core::registry::{ConnectionMenu, ConnectionStatus, Selection, SessionEntry, SessionKey};
 use remi_core::source::ConnectionId;
 use remi_core::state::PetState;
+use serde::Deserialize;
 use tauri::menu::{
     CheckMenuItem, CheckMenuItemBuilder, ContextMenu, Menu, MenuBuilder, MenuItem, MenuItemBuilder,
     Submenu, SubmenuBuilder,
 };
-use tauri::{AppHandle, LogicalPosition, Manager, Wry};
+use tauri::{AppHandle, Emitter, LogicalPosition, Manager, Wry};
 
 use crate::bridge::{Bridge, MenuSnapshot, Message};
 use crate::config::{Config, Connection, ConnectionKind, NamedSize, Saver, SelectionConfig, Size};
@@ -41,12 +42,38 @@ const SESSION: &str = "session:";
 const CONNECT: &str = "connect:";
 const DISCONNECT: &str = "disconnect:";
 const FOLLOW: &str = "follow-newest";
+const PET: &str = "pet:";
 const SIZE: &str = "size:";
 // Two ids rather than one that toggles: an id says what the user asked for, and a menu built
 // a moment before the click could have been describing a visibility that has since changed.
 const SHOW: &str = "show";
 const HIDE: &str = "hide";
 const QUIT: &str = "quit";
+
+const PET_SELECT_EVENT: &str = "pet://select";
+const PET_CATALOG_JSON: &str = include_str!("../ui/assets/pets/index.json");
+
+#[derive(Deserialize)]
+struct PetCatalog {
+    pets: Vec<String>,
+}
+
+fn bundled_pets() -> &'static [String] {
+    static PETS: OnceLock<Vec<String>> = OnceLock::new();
+    PETS.get_or_init(|| {
+        serde_json::from_str::<PetCatalog>(PET_CATALOG_JSON)
+            .expect("staged ui/assets/pets/index.json is valid JSON")
+            .pets
+    })
+}
+
+fn pet_label(id: &str) -> String {
+    let mut chars = id.chars();
+    match chars.next() {
+        Some(first) => format!("{}{}", first.to_ascii_uppercase(), chars.as_str()),
+        None => String::new(),
+    }
+}
 
 /// Where a session's name is cut. Titles arrive at up to 80 characters, and a menu as wide as that
 /// covers a good part of the screen for the seconds it is open.
@@ -67,6 +94,7 @@ enum Action {
     Connect(ConnectionId),
     /// Stop watching this machine, and forget it.
     Disconnect(ConnectionId),
+    Pet(String),
     Resize(NamedSize),
     /// Put the pet away, or bring her back. Reachable from the menu bar either way, which is
     /// the only reason hiding her is safe to offer at all.
@@ -122,7 +150,7 @@ pub fn build(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
         selection,
         current,
     } = app.state::<Bridge>().snapshot();
-    let (size, hidden, local) = {
+    let (pet_id, size, hidden, local) = {
         let config = app.state::<Arc<Mutex<Config>>>();
         let config = config.lock().expect("config mutex poisoned");
         let local: Vec<String> = config
@@ -131,7 +159,7 @@ pub fn build(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
             .filter(|connection| connection.kind == ConnectionKind::Local)
             .map(|connection| connection.name.clone())
             .collect();
-        (config.size, config.window.hidden, local)
+        (config.pet.clone(), config.size, config.window.hidden, local)
     };
     let is_local = |connection: &ConnectionMenu| {
         local
@@ -179,6 +207,20 @@ pub fn build(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
         .checked(selection == Selection::Auto)
         .build(app)?;
 
+    let pets = bundled_pets();
+    let active_pet = if pets.iter().any(|id| id == &pet_id) {
+        pet_id.as_str()
+    } else {
+        Config::DEFAULT_PET
+    };
+    let mut pet_menu = SubmenuBuilder::new(app, "Pet");
+    for id in pets {
+        let item = CheckMenuItemBuilder::with_id(format!("{PET}{id}"), pet_label(id))
+            .checked(active_pet == id)
+            .build(app)?;
+        pet_menu = pet_menu.item(&item);
+    }
+
     let mut sizes = SubmenuBuilder::new(app, "Size");
     for (named, text) in [
         (NamedSize::Small, "Small"),
@@ -212,6 +254,7 @@ pub fn build(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
     menu.separator()
         .item(&follow)
         .separator()
+        .item(&pet_menu.build()?)
         .item(&sizes.build()?)
         .text(visibility, visibility_text)
         .separator()
@@ -402,6 +445,7 @@ pub fn on_event(app: &AppHandle, id: &str) {
         Action::Show(key) => select(app, Selection::Pinned(key)),
         Action::Connect(connection) => connect(app, connection),
         Action::Disconnect(connection) => disconnect(app, connection),
+        Action::Pet(id) => request_pet(app, &id),
         Action::Resize(named) => resize(app, Size::Named(named)),
         Action::Visible(shown) => visible(app, shown),
         // The pet has no window to close and no dock icon, so this is the only way out.
@@ -481,6 +525,24 @@ fn visible(app: &AppHandle, shown: bool) {
     crate::tray::refresh(app);
 }
 
+/// Asks the webview to switch to `id`. Persistence waits until the webview commits the switch
+/// (`set_pet`), so a failed load leaves the previous pet and config intact.
+fn request_pet(app: &AppHandle, id: &str) {
+    if let Err(err) = app.emit(PET_SELECT_EVENT, id) {
+        tracing::error!(pet = id, "emitting pet selection: {err}");
+    }
+}
+
+/// Persists the pet that the webview has finished mounting and refreshes the tray checkmark.
+pub fn set_pet(app: &AppHandle, id: String) {
+    if !bundled_pets().iter().any(|pet| pet == &id) {
+        tracing::warn!(pet = id, "ignoring unknown pet id");
+        return;
+    }
+    save(app, |config| config.pet = id);
+    crate::tray::refresh(app);
+}
+
 /// Resizes the window and remembers the new size. The renderer refits itself to whatever it is
 /// given, so nothing has to be told about this.
 fn resize(app: &AppHandle, size: Size) {
@@ -536,6 +598,11 @@ fn action(id: &str) -> Option<Action> {
     }
     if let Some(name) = id.strip_prefix(DISCONNECT) {
         return Some(Action::Disconnect(ConnectionId::new(name)));
+    }
+    if let Some(pet_id) = id.strip_prefix(PET)
+        && !pet_id.is_empty()
+    {
+        return Some(Action::Pet(pet_id.to_owned()));
     }
     if let Some(name) = id.strip_prefix(SIZE) {
         return match name {

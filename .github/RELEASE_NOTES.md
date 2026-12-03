@@ -32,9 +32,7 @@ Remi has no Dock icon. Her session menu is in the **menu bar**, and a **right-cl
 **Linux x86_64** — download `Remi-*-linux-x86_64.deb` or `.AppImage`. Install the deb with
 `sudo apt install ./Remi-*-linux-x86_64.deb`, or `chmod +x` the AppImage and run it. Remi uses
 native Wayland, which leaves positioning and always-on-top to compositor window rules; run with
-`GDK_BACKEND=x11` to use XWayland instead. These packages are Spine-only, like the macOS and Windows builds; if the pet never
-appears, WebKitGTK could not composite the WebGL canvas — install the `-gif-fallback` package
-instead. GNOME needs AppIndicator support for the tray.
+`GDK_BACKEND=x11` to use XWayland instead. GNOME needs AppIndicator support for the tray.
 
 ## Teach a machine to talk to her
 
@@ -94,6 +92,7 @@ To undo Claude Code setup: `remi-hook uninstall --harness claude-code`. `--purge
 
 ## Known limits
 
+- **Linux rendering requires transparent WebGL compositing.** The pet can be invisible if WebKitGTK cannot composite its canvas.
 - **Nothing is code-signed.** See the quarantine and SmartScreen notes above.
 - **The pet does not install the hook for you.** Even for your own machine, run the script above.
 - **No autostart.** Add Remi to your login items yourself.

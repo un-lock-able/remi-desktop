@@ -17,7 +17,7 @@
 |---|---|---|---|
 | 1 | GUI stack | **Tauri v2 + Rust** — ✅ proven at M1, transparent WebGL composites. `egui`/`eframe` fallback unused | brief §3, §11 |
 | 2 | Platforms | **macOS + Windows + Linux**. Linux prefers X11/XWayland; native Wayland needs compositor rules | brief §7 |
-| 3 | Renderer | **Spine from day one**, not a v1.1 swap — ✅ shipped at M2. `renderer/gif.js` kept behind the same contract, but its art is behind the `gif-fallback` cargo feature and off by default | §5.3, §5.5 |
+| 3 | Renderer | **Spine 4.2** on all desktop platforms. Shipped at M2. | §5.3, §5.5 |
 | 4 | Frontend tooling | **No build step.** Static files, ES modules, `spine-webgl` vendored. Keeps node out of the Windows build | §5 |
 | 5 | Crates | `remi-core` (UI-free, all the logic) · `remi-desktop` · `remi-hook` | §2 |
 | 6 | Message semantics | **Transmit a level, not edges.** "Session S is in state X as of T" | brief §4 |
@@ -91,7 +91,7 @@ remi-desktop/
 │  └─ IMPLEMENTATION-PLAN.md   # this file
 ├─ deploy/                     # mosquitto.conf, aclfile, launchd/systemd units
 ├─ assets/
-│  ├─ *.gif                    # 6 usable GIFs, 360×360 (07 is broken — brief §2.1)
+│  ├─ preview/                 # GIFs for the README
 │  └─ spine-asset/             # skeleton + atlas + unpacked parts
 ├─ crates/
 │  ├─ remi-core/               # pure lib, zero UI deps
@@ -920,8 +920,7 @@ that ever reconnects.
 
 ```
 crates/remi-desktop/
-├─ Cargo.toml           ✅  tauri 2.11.5 (feature `macos-private-api`), tauri-build 2.6.3;
-│                             feature `gif-fallback` (off) gates the GIF art — §5.5
+├─ Cargo.toml           ✅  tauri 2.11.5 (feature `macos-private-api`), tauri-build 2.6.3
 ├─ build.rs             ✅  tauri_build::build() + asset staging (§5.5)
 ├─ tauri.conf.json      ✅
 ├─ capabilities/
@@ -937,9 +936,8 @@ crates/remi-desktop/
 │  └─ bridge.rs         ✅  Registry -> webview events, and the menu's snapshot
 └─ ui/                  ✅  frontendDist; plain static files, no build step
    ├─ index.html        ✅  #root[data-tauri-drag-region]; the renderer appends its own element
-   ├─ app.js            ✅  picks a renderer, mounts it, feeds it states; M2 debug keys
-   ├─ renderer/spine.js ✅  the v1 renderer
-   ├─ renderer/gif.js   ✅  the fallback, same contract — art gated by `gif-fallback`
+   ├─ app.js            ✅  mounts Spine and feeds it states; M2 debug keys
+   ├─ renderer/spine.js ✅  the Spine renderer
    ├─ vendor/spine-webgl.js ✅  4.2.120 IIFE build; provenance in vendor/README.md
    └─ assets/           ✅  staged by build.rs — gitignored, never edited by hand
 ```
@@ -1087,25 +1085,19 @@ which is a clear enough answer to act on. The install dialog of §6.1 — pick a
 harness, press Install — is still the intended shape, and Disconnect will never run
 `remi-hook uninstall`: removing a *host* may offer that, a disconnect never does (§6.2).
 
-### 5.3 The renderer seam
+### 5.3 The renderer
 
-Rendering happens in the webview, so the "thin interface" brief §11 asks for is a JS contract,
-not a Rust trait — Rust never learns which renderer is active:
+The webview calls the Spine renderer through a JavaScript module:
 
 ```js
-// renderer/*.js each export:
-export async function mount(rootEl);        // load assets, take over the canvas/img
+// renderer/spine.js exports:
+export async function mount(rootEl);        // load assets and create the canvas
 export function setState(petState, opts);   // opts: { transition: bool }
 export function dispose();
 ```
 
-**Spine is the v1 renderer** (`renderer/spine.js`, `spine-webgl` vendored). It gives true
-8-bit alpha on a transparent window, resolution independence, real `AnimationState` blending,
-and the asset's own transition animations (`d_win`, `a_win`) — all things the GIF path
-structurally cannot do (brief §11). `renderer/gif.js` is kept as a ~40-line fallback behind
-the same contract, for the case where a transparent WebGL canvas turns out not to composite; its
-art is gated (§5.5), so it mounts with a message naming the feature rather than showing broken
-images in a build that does not carry it.
+**Spine is the desktop renderer** (`renderer/spine.js`, `spine-webgl` vendored). It provides
+8-bit alpha on a transparent window, resolution independence, and `AnimationState` blending.
 
 Animation mapping (brief §2.2): `a`→Idle, `a_win`→Viewing, `b`→Thinking, `c`→Proud,
 `d`→Writing, `e`→WaitingForInput. **`a` and `a_win` are swapped** relative to the asset's first
@@ -1151,7 +1143,6 @@ tick, so `Proud` decays without a message arriving.
 `~/Library/Application Support/moe.anything.remi/config.toml`).
 
 ```toml
-renderer  = "spine"            # "spine" | "gif"
 size      = "medium"           # "small" (180) | "medium" (260) | "large" (360), or a pixel count
 selection = "auto"             # or: selection = { connection = "plume", session = "a1b2c3d4" }
 
@@ -1189,6 +1180,8 @@ the same way.
 Config is written on change (selection, window move — debounced ~1 s), not only on quit, so a
 crash doesn't lose the window position.
 
+The loader accepts and ignores the legacy `renderer` key. Subsequent saves omit it.
+
 ### 5.5 Asset staging (`build.rs`)
 
 The Spine files are named `Q蕾米.json` / `Q版蕾米.zip`. Non-ASCII in a URL the webview fetches
@@ -1198,33 +1191,14 @@ is an avoidable class of bug. `build.rs` copies and **renames** into `ui/assets/
 assets/spine-asset/Q蕾米.json  -> ui/assets/remi.json
 assets/spine-asset/leimi.atlas -> ui/assets/remi.atlas   (rewrite the page-image line)
 assets/spine-asset/leimi.png   -> ui/assets/remi.png
-assets/0*.gif                  -> ui/assets/gif/        only with --features gif-fallback
 ```
 
 The `.atlas` file names its page image on line 1, so the rename requires rewriting that line,
 not just the filename.
 
-**The GIF art is behind the `gif-fallback` cargo feature, default off.** Measured 2026-09-14: it is
-8.5 MiB, 26% of the binary, for a render path M1 and M2 between them showed macOS does not need.
-`ui/renderer/gif.js` ships either way — it is 40 lines, and a seam with one implementation is not a
-seam — so turning the feature on is a rebuild, not a port. It is still held for the webviews that
-are not WKWebView: WebView2 on DWM at M6, and WebKitGTK now, where the transparent canvas is
-unreliable enough that the release workflow ships a second Linux pair, `-gif-fallback`, beside
-the Spine-only default. That is a flag in CI, not a platform rule in `build.rs`: a Linux
-`cargo build` embeds no more art than a macOS one. Delete both once M6 passes and WebKitGTK
-composites.
-
-Two traps this staging has already hit, neither of which announces itself:
-
-⚠️ **`cfg!(feature = "gif-fallback")` is always false in a build script** — build scripts are
-compiled without their own crate's features. `CARGO_FEATURE_GIF_FALLBACK` in the environment is the
-only thing cargo actually sets, and the macro version silently disables the feature forever.
-
-⚠️ **`ui/assets/` must be declared `rerun-if-changed` even though it is the script's *output*.**
-Cargo caches one build-script result per feature set, so turning the feature back off finds a fresh
-no-feature fingerprint, skips the script, and embeds the art the previous build left on disk — the
-feature appears to do nothing. Watching the destination is what makes that mtime invalidate the
-cache. Verified by toggling the feature both ways and measuring the binary, not by reasoning.
+Tauri embeds everything under `ui/`. The build script watches `ui/assets/` so Cargo can restage
+missing files, and removes any `ui/assets/gif/` left by an older build. The README previews in
+`assets/preview/` stay outside the desktop bundle.
 
 ---
 
@@ -1444,7 +1418,7 @@ build it is.
 | `remi-hook` | `x86_64-apple-darwin` + `aarch64-apple-darwin`, `lipo`'d into one universal binary | `macos-latest` |
 | `remi-hook` | `x86_64-pc-windows-msvc` | `windows-latest` |
 | `remi-desktop` | universal `.app` in a `.tar.gz`; `.msi` + NSIS `.exe` | `macos-latest`, `windows-latest` |
-| `remi-desktop` on Linux | **x86_64**; X11/XWayland preferred, native Wayland requires compositor rules (brief §7) | `.deb`, `.AppImage`, each also as `-gif-fallback` carrying the GIF art (§5.5) |
+| `remi-desktop` on Linux | **x86_64**; X11/XWayland preferred, native Wayland requires compositor rules (brief §7) | `.deb`, `.AppImage` |
 | `install.sh` + `install.ps1` + `SHASUMS256.txt` | — | attached to the release |
 
 `remi-hook` needs the macOS and Windows targets even though remotes are Linux: the pet bundles
@@ -1610,22 +1584,18 @@ Drawing nothing was reachable — fade `skeleton.color.a` to 0 — and was **rej
 tray is postponed (§5.2) and the session menu is therefore reachable only by right-clicking Remi:
 a pet that vanishes when the last session ends is a pet with no way back to its own menu. So
 `Offline` plays `a`, the empty-handed rest, and the grey `[data-live="false"]` treatment was
-widened to `[data-state="offline"]` as well — one CSS rule, both renderers, the §5.3 seam still
-three functions. The cost is the loop: `Offline` animates, so it no longer stops for it, and
+widened to `[data-state="offline"]` as well. The cost is the loop: `Offline` animates, so it no longer stops for it, and
 `visibilitychange` is the one mitigation left. **Revisit when the tray lands** — with a tray there
 is a way back, and fading out becomes the better answer as well as the cheaper one.
 
-**This closes the stack question.** §0.1 and brief §3's `egui` fallback, and §0.3's
-`renderer/gif.js` fallback, are no longer on the critical path — neither was needed. M2 is
-unblocked: port the `tools/spine-viewer` render loop into `renderer/spine.js` and measure
-idle battery cost.
+**This closes the stack question.** M2 moved the Spine render loop into `renderer/spine.js`.
 
 Later, unsequenced: OpenCode adapter; a shared source lifecycle, or a
 source trait, once `ssh` and `mqtt` exist (§4.4); installing `remi-hook` to a host from the menu
 (§5.2, §6.1); returning a Claude Code session to idle after Ctrl+C/Esc, which fires no hook,
 by spotting the `[Request interrupted by user…]` line in its transcript from `StateDirWatch`;
 local IME indicator; phone push on `WaitingForInput`; `remi-agent` with a
-persistent connection for real LWT; `07other-to-view` re-fetch or re-export.
+persistent connection for real LWT.
 
 **M8 is deliberately last and deliberately cheap.** It is the test of whether §3.5 actually
 holds: if adding OpenCode costs more than one file under `harness/` plus a config variant, the

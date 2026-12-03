@@ -17,6 +17,7 @@ tauri = { version = "2.11.5", features = [
 
 directories.workspace = true
 serde.workspace = true
+serde_json.workspace = true
 tracing.workspace = true
 tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
 
@@ -34,17 +35,10 @@ tauri-nspanel = "2.1"
 gdk = "0.18.2"
 
 [build-dependencies]
+serde.workspace = true
+serde_json.workspace = true
 tauri-build = { version = "2.6.3", features = [] }
 
 # tauri / tauri-build are added on the Mac — they stay local to this crate, since nothing
 # else in the workspace may depend on them. Keeping remi-core free of any UI crate is what
 # lets the GUI toolkit be swapped (e.g. to egui) without touching the logic.
-
-[features]
-# Whether the GIF fallback's art is staged into `ui/` and therefore embedded in the binary.
-#
-# Off by default: it is 8.5 MiB, 26% of the build, for a render path the Spine renderer makes
-# unnecessary wherever a transparent WebGL canvas composites. `ui/renderer/gif.js` itself ships
-# either way — it is 40 lines, and a seam with one implementation is not a seam. This feature is
-# only about the art. Turn it on for a platform whose webview cannot composite that canvas.
-gif-fallback = []

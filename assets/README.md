@@ -1,9 +1,9 @@
 # 角色美术资源说明
 
-本目录下的全部美术资源（`*.gif` 与 `spine-asset/`）均为**第三方作品**，
+本目录下的全部美术资源（`preview/` 与 `pets/remi/`）均为**第三方作品**，
 **不适用**本仓库根目录的 MIT 协议。
 
-## 原作者
+## Remi（`pets/remi/`）
 
 - 角色原作:
   [绝区零 *Zenless Zone Zero*](https://zenless.hoyoverse.com/) — miHoYo / HoYoverse
@@ -22,8 +22,8 @@
 
 ## 备注
 
-`preview/` 下的 GIF 是本目录 GIF 的降采样派生版本（180 px、15 fps），仅用于仓库根目录
-`README.md` 的状态预览表，构建过程不读取它们，授权与上述原始素材相同。
+`preview/` 下的 GIF 是原始动图的降采样版本（180 px、15 fps），仅用于仓库根目录
+`README.md` 的状态预览表。桌面构建按 `pets/remi/pet.json` 打包运行时素材。
 
-`Q蕾米.spine` 是 Spine **编辑器**工程文件，只能用付费版编辑器打开，构建过程不读取它 ——
+`pets/remi/source/Q蕾米.spine` 是 Spine **编辑器**工程文件，只能用付费版编辑器打开，构建过程不读取它 ——
 保留它是为了将来能以其它分辨率重新导出。

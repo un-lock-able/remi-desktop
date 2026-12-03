@@ -1,29 +1,28 @@
 <!doctype html>
 <meta charset="utf-8">
-<title>Remi — Spine vs GIF</title>
-<link rel="stylesheet" href="vendor/spine-player.min.css">
+<title>Spine preview</title>
 <style>
   :root { color-scheme: dark; }
   body { margin:0; font:14px/1.5 ui-sans-serif,system-ui,sans-serif;
          background:#16161a; color:#e8e8ea; }
-  header { padding:12px 18px; border-bottom:1px solid #2c2c33; }
-  h1 { margin:0 0 2px; font-size:15px; font-weight:600; }
-  header p { margin:0; color:#9a9aa4; font-size:12px; }
-  .wrap { display:grid; grid-template-columns:1fr 1fr; gap:18px; padding:18px; }
-  @media (max-width:900px){ .wrap { grid-template-columns:1fr; } }
+  header { display:flex; align-items:center; justify-content:space-between; gap:12px;
+           flex-wrap:wrap; padding:12px 18px; border-bottom:1px solid #2c2c33; }
+  h1 { margin:0; font-size:15px; font-weight:600; display:flex; align-items:center; gap:8px; }
+  .badge { font-size:11px; font-weight:500; padding:2px 7px; border-radius:999px;
+           background:#262630; color:#a8a8b8; border:1px solid #3a3a46; }
+  .group { display:flex; align-items:center; flex-wrap:wrap; gap:6px; }
+  .label { color:#9a9aa4; font-size:12px; }
+  .wrap { padding:18px; }
   .pane { border:1px solid #2c2c33; border-radius:10px; overflow:hidden; }
-  .pane h2 { margin:0; padding:8px 12px; font-size:12px; font-weight:600;
-             letter-spacing:.04em; text-transform:uppercase; color:#9a9aa4;
-             border-bottom:1px solid #2c2c33; }
-  #player { width:100%; height:460px; }
-  .gifbox { height:460px; display:grid; place-items:center; }
-  .gifbox img { max-width:100%; max-height:420px; image-rendering:auto; }
-  .row { display:flex; flex-wrap:wrap; gap:6px; padding:10px 12px;
+  #player { position:relative; width:100%; height:460px; }
+  #player > canvas { position:absolute; inset:0; width:100%; height:100%; display:block; }
+  .row { display:flex; flex-wrap:wrap; align-items:center; gap:6px; padding:10px 12px;
          border-top:1px solid #2c2c33; }
   button { font:inherit; font-size:12px; padding:5px 10px; border-radius:6px;
            border:1px solid #3a3a44; background:#22222a; color:#e8e8ea; cursor:pointer; }
   button:hover { background:#2c2c36; }
   button[aria-pressed="true"] { background:#4c6ef5; border-color:#4c6ef5; color:#fff; }
+  .error { color:#ff8787; font-size:13px; }
   .checker { background-image:
       linear-gradient(45deg,#333 25%,transparent 25%,transparent 75%,#333 75%),
       linear-gradient(45deg,#333 25%,transparent 25%,transparent 75%,#333 75%);
@@ -33,104 +32,240 @@
 </style>
 
 <header>
-  <h1>Remi — Spine animations vs. the shipped GIFs</h1>
-  <p>Left: the Spine asset via the official 4.2 runtime. Right: the GIF. Same backdrop on both — pick a pair and compare.</p>
+  <h1>
+    <span id="title">Spine preview</span>
+    <span id="version" class="badge">loading…</span>
+  </h1>
+  <div class="group" id="pets">
+    <span class="label">pet:</span>
+  </div>
 </header>
 
 <div class="wrap">
   <div class="pane">
-    <h2>Spine</h2>
-    <div id="player"></div>
+    <div id="player" class="checker"></div>
     <div class="row" id="anims"></div>
-  </div>
-  <div class="pane">
-    <h2>GIF</h2>
-    <div class="gifbox checker" id="gifbox"><img id="gif" alt=""></div>
-    <div class="row" id="gifs"></div>
   </div>
 </div>
 
 <div class="row" style="padding:0 18px 18px;border:0">
-  <span style="color:#9a9aa4;font-size:12px;align-self:center">backdrop:</span>
+  <span class="label">backdrop:</span>
   <button data-bg="checker" aria-pressed="true">checker</button>
   <button data-bg="dark">dark</button>
   <button data-bg="light">light</button>
   <button data-bg="magenta">magenta</button>
+  <span class="label" style="margin-left:auto">keys: 1–9 or ←/→ switch animation</span>
 </div>
 
-<script src="vendor/spine-player.min.js"></script>
-<script>
-const ASSETS = "../../../assets/";
-const SKEL   = ASSETS + "spine-asset/" + encodeURIComponent("Q蕾米.json");
-const ATLAS  = ASSETS + "spine-asset/leimi.atlas";
-// Durations measured with ffprobe; shown so you can match them against Spine's.
-const GIFS = [
-  ["01writing.gif",          "17f / 1.14s"],
-  ["02write-to-view.gif",    "17f / 1.14s"],
-  ["03pride.gif",            "31f / 2.07s"],
-  ["04thinking.gif",         "41f / 2.74s"],
-  ["05waiting-for-input.gif","41f / 2.74s"],
-  ["06view.gif",             "61f / 4.07s"],
-  ["07other-to-view.gif",    "unreadable"],
+<script type="module">
+import { mount } from "../../../crates/remi-desktop/ui/renderer/spine.js";
+
+const PETS_ROOT = new URL("../../../assets/pets/", import.meta.url);
+
+// Fallback entries for packs staged in assets/pets/ before they are listed in index.json.
+const UNLISTED_PACKS = [
+  {
+    id: "closure",
+    skeleton: new URL("closure/spine/skeleton.json", PETS_ROOT),
+    atlas: new URL("closure/spine/ac_s_closur_spine.atlas", PETS_ROOT),
+  },
 ];
 
-let player;
+const titleEl = document.getElementById("title");
+const versionEl = document.getElementById("version");
+const petsRow = document.getElementById("pets");
+const playerRoot = document.getElementById("player");
 const animRow = document.getElementById("anims");
 
-new spine.SpinePlayer("player", {
-  jsonUrl: SKEL,
-  atlasUrl: ATLAS,
-  alpha: true,
-  backgroundColor: "#00000000",
-  showControls: true,
-  premultipliedAlpha: false,
-  success: (p) => {
-    player = p;
-    const names = p.skeleton.data.animations
-      .map(a => [a.name, a.duration])
-      .filter(([, d]) => d > 0);
-    for (const [name, dur] of names) {
-      const b = document.createElement("button");
-      b.textContent = `${name} · ${dur.toFixed(2)}s`;
-      b.onclick = () => {
-        p.setAnimation(name, true);
-        [...animRow.children].forEach(c => c.setAttribute("aria-pressed", c === b));
-      };
-      animRow.appendChild(b);
-    }
-    if (animRow.firstChild) animRow.firstChild.click();
-  },
-  error: (p, msg) => {
-    animRow.textContent = "Failed to load: " + msg +
-      "  — are you serving over http:// rather than file://?";
-  },
-});
+let currentPlayer = null;
+let loadSeq = 0;
+let animButtons = [];
+let activeAnimIndex = -1;
 
-const gifRow = document.getElementById("gifs");
-const gifImg = document.getElementById("gif");
-for (const [file, meta] of GIFS) {
-  const b = document.createElement("button");
-  b.textContent = `${file.replace(/^\d+/, "").replace(".gif","")} · ${meta}`;
-  b.onclick = () => {
-    // cache-bust so the GIF restarts from frame 0 on every click
-    gifImg.src = ASSETS + file + "?t=" + Date.now();
-    [...gifRow.children].forEach(c => c.setAttribute("aria-pressed", c === b));
-  };
-  gifRow.appendChild(b);
+async function readJson(url) {
+  const res = await fetch(url);
+  if (!res.ok) throw new Error(`HTTP ${res.status} for ${url.pathname}`);
+  return res.json();
 }
-gifRow.children[5].click();  // 06view — the cleanest duration match to Spine's `a`
 
-document.querySelectorAll("[data-bg]").forEach(btn => {
-  btn.onclick = () => {
-    const bg = btn.dataset.bg;
-    const box = document.getElementById("gifbox");
-    box.className = "gifbox " + bg;
-    const canvas = document.querySelector("#player canvas");
-    if (canvas) canvas.parentElement.className =
-      document.querySelector("#player canvas").parentElement.className;
-    document.getElementById("player").className = bg;
-    document.querySelectorAll("[data-bg]").forEach(o =>
-      o.setAttribute("aria-pressed", o === btn));
+async function discoverPacks() {
+  const packs = [];
+  const seen = new Set();
+
+  const params = new URLSearchParams(location.search);
+  const customSkeleton = params.get("skeleton");
+  const customAtlas = params.get("atlas");
+  if (customSkeleton && customAtlas) {
+    packs.push({
+      id: params.get("name") || "custom",
+      skeleton: new URL(customSkeleton, location.href),
+      atlas: new URL(customAtlas, location.href),
+    });
+    seen.add(packs[0].id);
+  }
+
+  try {
+    const indexUrl = new URL("index.json", PETS_ROOT);
+    const { pets } = await readJson(indexUrl);
+    for (const id of pets ?? []) {
+      const manifestUrl = new URL(`${encodeURIComponent(id)}/pet.json`, PETS_ROOT);
+      const { spine } = await readJson(manifestUrl);
+      packs.push({
+        id,
+        runtimeVersion: spine.runtimeVersion,
+        skeleton: new URL(spine.skeleton, manifestUrl),
+        atlas: new URL(spine.atlas, manifestUrl),
+      });
+      seen.add(id);
+    }
+  } catch (err) {
+    console.warn("Could not read pets/index.json:", err);
+  }
+
+  for (const candidate of UNLISTED_PACKS) {
+    if (seen.has(candidate.id)) continue;
+    try {
+      const res = await fetch(candidate.skeleton, { method: "HEAD" });
+      if (res.ok) {
+        packs.push(candidate);
+        seen.add(candidate.id);
+      }
+    } catch {
+      // Ignore missing optional packs.
+    }
+  }
+
+  return packs;
+}
+
+function animationDuration(node) {
+  if (!node || typeof node !== "object") return 0;
+  if (Array.isArray(node)) {
+    let max = 0;
+    for (const item of node) max = Math.max(max, animationDuration(item));
+    return max;
+  }
+  let max = typeof node.time === "number" ? node.time : 0;
+  for (const val of Object.values(node)) {
+    if (val && typeof val === "object") max = Math.max(max, animationDuration(val));
+  }
+  return max;
+}
+
+function selectAnim(index) {
+  if (!currentPlayer || index < 0 || index >= animButtons.length) return;
+  activeAnimIndex = index;
+  const { button, name } = animButtons[index];
+  currentPlayer.play({ tracks: [name] }, { transition: true });
+  for (const entry of animButtons) {
+    entry.button.setAttribute("aria-pressed", entry.button === button ? "true" : "false");
+  }
+}
+
+async function openPack(pack, petButtons) {
+  const seq = ++loadSeq;
+  for (const [id, btn] of petButtons) {
+    btn.setAttribute("aria-pressed", id === pack.id ? "true" : "false");
+  }
+  titleEl.textContent = `${pack.id} — Spine preview`;
+  versionEl.textContent = "loading…";
+  animRow.textContent = "Loading…";
+  animButtons = [];
+  activeAnimIndex = -1;
+
+  currentPlayer?.dispose();
+  currentPlayer = null;
+  playerRoot.replaceChildren();
+
+  try {
+    const json = await readJson(pack.skeleton);
+    if (seq !== loadSeq) return;
+
+    const exportVersion = json?.skeleton?.spine ?? "unknown";
+    const runtimeVersion = pack.runtimeVersion ?? exportVersion.split(".").slice(0, 2).join(".");
+    versionEl.textContent = `Spine ${exportVersion}`;
+
+    const allAnims = Object.entries(json.animations ?? {})
+      .map(([name, data]) => [name, animationDuration(data)]);
+    const playable = allAnims.filter(([, d]) => d > 0);
+    const list = playable.length ? playable : allAnims;
+
+    const asset = { runtimeVersion, skeleton: pack.skeleton, atlas: pack.atlas };
+    const poses = list.map(([name]) => ({ tracks: [name] }));
+    const player = await mount(playerRoot, asset, poses);
+    if (seq !== loadSeq) {
+      player.dispose();
+      return;
+    }
+    currentPlayer = player;
+
+    animRow.replaceChildren();
+    list.forEach(([name, dur], index) => {
+      const button = document.createElement("button");
+      button.textContent = `${name} · ${dur.toFixed(2)}s`;
+      button.onclick = () => selectAnim(index);
+      animRow.appendChild(button);
+      animButtons.push({ button, name });
+    });
+
+    if (animButtons.length) {
+      const preferred = animButtons.findIndex((e) => /^(idle|a)$/i.test(e.name));
+      const initial = preferred >= 0 ? preferred : 0;
+      activeAnimIndex = initial;
+      currentPlayer.play({ tracks: [animButtons[initial].name] }, { transition: false });
+      animButtons[initial].button.setAttribute("aria-pressed", "true");
+    }
+  } catch (err) {
+    if (seq !== loadSeq) return;
+    console.error(err);
+    versionEl.textContent = "error";
+    animRow.innerHTML = "";
+    const msg = document.createElement("span");
+    msg.className = "error";
+    msg.textContent = `Failed to load: ${err.message} — serve over http:// rather than file://`;
+    animRow.appendChild(msg);
+  }
+}
+
+const backdrops = document.querySelectorAll("[data-bg]");
+backdrops.forEach((button) => {
+  button.onclick = () => {
+    playerRoot.className = button.dataset.bg;
+    backdrops.forEach((opt) => opt.setAttribute("aria-pressed", opt === button ? "true" : "false"));
   };
 });
+
+window.addEventListener("keydown", (event) => {
+  if (!animButtons.length || event.metaKey || event.ctrlKey || event.altKey) return;
+  const digit = Number.parseInt(event.key, 10);
+  if (digit >= 1 && digit <= animButtons.length) {
+    event.preventDefault();
+    selectAnim(digit - 1);
+  } else if (event.key === "ArrowRight" || event.key === "ArrowDown") {
+    event.preventDefault();
+    selectAnim((activeAnimIndex + 1) % animButtons.length);
+  } else if (event.key === "ArrowLeft" || event.key === "ArrowUp") {
+    event.preventDefault();
+    selectAnim((activeAnimIndex + animButtons.length - 1) % animButtons.length);
+  }
+});
+
+const packs = await discoverPacks();
+const petButtons = new Map();
+for (const pack of packs) {
+  const button = document.createElement("button");
+  button.textContent = pack.id;
+  button.onclick = () => openPack(pack, petButtons);
+  petsRow.appendChild(button);
+  petButtons.set(pack.id, button);
+}
+
+const requested = new URLSearchParams(location.search).get("pet");
+const initial = packs.find((p) => p.id === requested) ?? packs[0];
+if (initial) {
+  openPack(initial, petButtons);
+} else {
+  versionEl.textContent = "no packs";
+  animRow.textContent = "No pet packs found under assets/pets/.";
+}
 </script>

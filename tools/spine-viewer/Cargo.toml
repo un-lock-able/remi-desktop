@@ -2,7 +2,7 @@
 name = "spine-viewer"
 version = "0.1.0"
 edition = "2021"
-description = "Throwaway viewer for evaluating the Spine asset against the GIF states."
+description = "Native viewer and exporter for the Remi Spine asset."
 
 [dependencies]
 macroquad = "0.4"

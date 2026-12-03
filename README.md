@@ -100,7 +100,7 @@ Native Wayland still leaves positioning, stacking and taskbar visibility to the 
 
 The tray needs AppIndicator (`libayatana-appindicator3-1` on Debian/Ubuntu, `libayatana-appindicator` on Arch). KDE Plasma shows it natively; GNOME needs its AppIndicator extension. Right-clicking the pet also opens the menu.
 
-`Remi-*-linux-x86_64.deb` and `.AppImage` are the pet as macOS and Windows ship her: Spine only. WebKitGTK does not always composite the transparent WebGL canvas that renderer draws into, and a pet that fails that way is invisible rather than merely ugly — she says so in a message on the window, but there is nothing to see. If that happens, install the `-gif-fallback` package instead: the same build plus 8.5 MiB of GIF art the renderer falls back to. The feature is off by default, so a local build has no GIF art unless you pass `--features gif-fallback` yourself.
+Remi uses Spine on all platforms. On Linux, the pet can be invisible if WebKitGTK cannot composite the transparent WebGL canvas.
 
 ### Building from source
 
@@ -155,7 +155,6 @@ cd crates/remi-desktop
 cargo tauri build --bundles app                            # macOS
 # cargo tauri build --bundles msi,nsis                     # Windows
 # cargo tauri build --bundles deb,appimage                 # Linux
-# cargo tauri build --bundles deb,appimage --features gif-fallback
 ```
 
 On macOS, bundling also merges `Info.plist`, which makes the app Dock-less. `cargo run` does not, so the development build has a Dock icon.

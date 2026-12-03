@@ -29,9 +29,11 @@ user approval**, so the user notices without watching the terminal.
 
 ## 2. Assets ✅
 
-### 2.1 GIFs (v1 render path)
+### 2.1 Original GIFs (historical)
 
-`assets/`, **360×360 except `07`**. Note GIF only has 1-bit transparency — anti-aliased edges
+The original GIFs were removed after the desktop app settled on Spine. The README uses
+downsampled previews from `assets/preview/`. The archived measurements below describe the
+original files, **360×360 except `07`**. Note GIF only has 1-bit transparency — anti-aliased edges
 are matted, so they fringe slightly on an arbitrary background; that limit is why Spine is the
 v1 renderer (§11), and it was confirmed against the real compositor at plan M1 — the WebGL path
 carries true 8-bit alpha, the GIF path cannot. Re-verified with `file` + `ffprobe` 2026-09-14:
@@ -47,26 +49,18 @@ all seven are now genuine GIFs, and two were renamed since the 09-07 measurement
 | `06view.gif` | 61 | 4.07 s | 360×360 | `a` |
 | `07view-with-pen.gif` | 158 | 4.74 s | **257×290** | `a_win` |
 
-✅ **`07` is resolved.** It was a saved GitHub HTML page; the raw blob has since been fetched
-and it is now a real GIF. Two things about it still differ from the rest: it is **257×290, not
-360×360**, so `renderer/gif.js` must not assume one frame size, and at 158 frames it is nearly
-triple the next-densest file. Neither matters unless the GIF fallback is ever actually used.
-
-The `02`/`07` names now match the Spine `_win` transition pair (§2.2) rather than describing a
-crossfade between poses, which is the mapping the reducer already assumes.
-
 ### 2.2 Spine asset ✅ — same character, same animations, better
 
-`assets/spine-asset/`, from the same bilibili author. **Confirmed visually 2026-09-08**
+`assets/pets/remi/`, from the same bilibili author. **Confirmed visually 2026-09-08**
 (via `tools/spine-viewer`) to contain *the same animations as the GIFs*, rendered
 noticeably smoother.
 
 | file | role |
 |---|---|
-| `Q蕾米.json` | skeleton + animation data — what a runtime consumes |
-| `leimi.atlas` + `leimi.png` | texture atlas, one 2048×790 page, straight alpha (no `pma`) |
-| `images/` (218 PNGs), `Q版蕾米.zip` | unpacked source parts; only needed to repack at higher res |
-| `Q蕾米.spine` | Spine **Editor** project file — opens only in the paid editor |
+| `spine/skeleton.json` | skeleton + animation data — what a runtime consumes |
+| `spine/leimi.atlas` + `spine/leimi.png` | texture atlas, one 2048×790 page, straight alpha (no `pma`) |
+| `source/images/` (218 PNGs), `Q版蕾米.zip` | unpacked source parts; only needed to repack at higher res |
+| `source/Q蕾米.spine` | Spine **Editor** project file — opens only in the paid editor |
 
 Exported from **Spine 4.2.43**. 257 bones, 199 slots, 222 attachments (144 of them meshes),
 **80 physics constraints** (hair, ribbons, earrings, wings), 6 IK, 35 transform.
@@ -95,7 +89,7 @@ something the GIF path cannot do smoothly at all.
 
 **Tauri v2 (Rust) + `rumqttc` for MQTT.** Target **macOS and Windows only** for v1.
 
-Why Tauri: the assets are GIFs, so animation is literally `<img src="04thinking.gif">` —
+The original GIF prototype chose Tauri because its assets were GIFs, so animation is literally `<img src="04thinking.gif">` —
 no frame decoding, no timing loop, no texture management. State transitions become CSS
 crossfades. All real logic stays in Rust. Uses the system webview (WKWebView / WebView2),
 so ~5–10 MB, not Electron-sized.
@@ -109,7 +103,7 @@ would have to be provisioned on every platform.
 ```
 remi-core/      # pure Rust lib. PetState enum, MQTT client, config, host list.
                 #   ZERO UI dependencies — this is what keeps the GUI swappable.
-remi-desktop/   # Tauri shell: transparent window, tray icon, host dropdown, GIF rendering
+remi-desktop/   # Tauri shell: transparent window, tray icon, host dropdown, Spine rendering
 remi-hook/      # tiny CLI invoked by Claude Code hooks on the remote machine
 ```
 
@@ -303,10 +297,8 @@ rules matching Remi's window class:
 
 GTK 3, WebKitGTK 4.1 and AppIndicator are build/runtime dependencies. Linux initializes the tray
 with its menu already attached; GNOME needs an AppIndicator extension to display it. The pet's
-right-click menu remains available. WebKitGTK does not reliably composite the transparent WebGL
-canvas, so each Linux package ships twice: the default one Spine-only as on macOS and Windows,
-and a `-gif-fallback` one carrying the GIF art for the machines where that fails. The feature
-stays off by default, local Linux builds included.
+right-click menu remains available. Linux ships the Spine renderer in both the `.deb` and
+`.AppImage`. The pet can be invisible if WebKitGTK fails to composite the transparent WebGL canvas.
 See the [README](../README.md#linux) for installation and build commands.
 
 ---
@@ -414,21 +406,9 @@ Verified empirically, not read off the JSON:
 
 ### Decision ✅ — Spine is the v1 renderer
 
-Decided 2026-09-08. Not a v1.1 swap: the pet ships with Spine from the start.
-**Vindicated 2026-09-14** — the hard precondition below ("prove a transparent WebGL canvas
-composites inside a transparent webview") was tested at plan M1 and holds, including the
-8-bit alpha that motivated this whole section. `renderer/gif.js` is now a contingency nobody
-expects to need rather than a live fallback.
-
-The GIF-first ordering was only ever worth it if it saved work, and it doesn't. The
-transparency milestone has to prove a **transparent WebGL canvas composites inside a
-transparent webview** regardless — that is a meaningfully harder case than a transparent
-`<img>` and can fail on its own — so once that's proven, a GIF renderer is a throwaway
-plus a seam built to discard it.
-
-The renderer still sits behind a thin interface (a three-function JS contract, plan §5.3),
-and `renderer/gif.js` is kept as a ~40-line fallback behind that same contract in case the
-WebGL canvas doesn't composite. `remi-core` stays UI-free either way.
+Spine shipped with the initial desktop renderer. On 2026-09-14, plan M1 verified that a
+transparent WebGL canvas composited with 8-bit alpha in the macOS webview. The desktop app
+now uses Spine on all platforms. `remi-core` stays UI-free.
 
 The open cost is battery: a 60 fps GPU loop in an always-on-top window on an 8 GB M2. It gets
 **measured** at plan milestone M2, with occlusion-pausing as the first mitigation. M1's probe

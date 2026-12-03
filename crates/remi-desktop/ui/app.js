@@ -1,7 +1,5 @@
-// Picks a renderer, mounts it, and feeds it states.
-//
-// Rust never learns which renderer is active — that is the point of the seam. This file is the
-// only thing on either side that knows both exist.
+import { loadPetPack } from "./pet-pack.js";
+import { mount } from "./renderer/spine.js";
 
 /// `PetState`, serialised by serde as snake_case (remi-core `state.rs`). The order is the debug
 /// cycle order, which is why it reads as a turn rather than alphabetically.
@@ -17,58 +15,43 @@ const STATES = [
   "offline",
 ];
 
-/// Dynamic so the fallback's module is never fetched unless it is actually used.
-const RENDERERS = {
-  spine: () => import("./renderer/spine.js"),
-  gif: () => import("./renderer/gif.js"),
-};
-
 const root = document.getElementById("root");
 const label = document.getElementById("debug-label");
-let renderer = null;
 let state = "idle";
-
-async function mountRenderer(name) {
-  const module = await RENDERERS[name]();
-  await module.mount(root);
-  renderer = module;
-  document.body.dataset.renderer = name;
-  return module;
-}
-
+let hasApplied = false;
+let pack;
+let player;
+let switchSeq = 0;
 const tauri = window.__TAURI__;
 
-/// Rust only relays the `renderer` key from the config file; it does not decide.
-/// `?renderer=gif` overrides it, for trying the other one without editing config.
-async function chooseRenderer() {
-  const override = new URLSearchParams(location.search).get("renderer");
-  if (override in RENDERERS) return override;
-  try {
-    const configured = await tauri?.core?.invoke("renderer");
-    if (configured in RENDERERS) return configured;
-  } catch (err) {
-    console.warn("could not read the configured renderer:", err);
-  }
-  return "spine";
-}
-
 async function boot() {
-  const choice = await chooseRenderer();
-
+  const selection = await tauri?.core?.invoke("pet_selection");
+  pack = await loadPetPack(selection);
   try {
-    await mountRenderer(choice);
+    player = await mount(root, pack.asset, pack.poses);
   } catch (err) {
-    // This is the case `renderer/gif.js` was kept for. Say so loudly: silently degrading to the
-    // worse renderer would hide exactly the failure the fallback exists to survive.
-    console.error(`renderer "${choice}" failed to mount, falling back to gif:`, err);
-    if (choice === "gif") throw err;
-    await mountRenderer("gif");
-    show(`renderer fell back to gif — ${err}`, 6000);
+    throw new Error(`Pet "${pack.id}": ${err.message}`, { cause: err });
   }
 
   // Subscribe *before* asking for the current pose. The other order has a gap: a state change
   // landing between the two would be emitted to nobody and then not be in the answer either.
-  await tauri?.event?.listen("pet://state", (event) => applyPayload(event.payload));
+  let receivedState = false;
+  let unlistenState;
+  let unlistenSelect;
+  try {
+    unlistenState = await tauri?.event?.listen("pet://state", (event) => {
+      receivedState = true;
+      applyPayload(event.payload);
+    });
+    unlistenSelect = await tauri?.event?.listen("pet://select", (event) => {
+      switchPet(event.payload);
+    });
+  } catch (err) {
+    unlistenState?.();
+    unlistenSelect?.();
+    player.dispose();
+    throw err;
+  }
 
   // Then ask, because Tauri drops events that have no listener yet — the pet's first pose is
   // usually emitted while this page is still parsing, and a late reader must still be able to see
@@ -79,25 +62,74 @@ async function boot() {
   } catch (err) {
     console.warn("could not read the current pet state:", err);
   }
-  // Not blended: there is nothing to blend from.
-  applyPayload(first ?? { state }, { transition: false });
+  if (!receivedState) applyPayload(first ?? { state });
 
+  window.addEventListener("pagehide", (event) => {
+    if (event.persisted) return;
+    unlistenState?.();
+    unlistenSelect?.();
+    player?.dispose();
+  });
   window.addEventListener("keydown", onKeyDown);
   window.addEventListener("contextmenu", onContextMenu);
   window.addEventListener("mouseup", onContextMenuMouseUp);
   window.addEventListener("blur", cancelContextMenu);
   window.addEventListener("pointercancel", cancelContextMenu);
-  // Handy from the webview inspector: `__remi.apply("proud")`, `__remi.setLive(false)`. The
-  // second is the only way to see the not-live treatment without staging a real connection drop.
-  window.__remi = { apply, setLive, states: STATES, get state() { return state; } };
+  // Handy from the webview inspector: `__remi.apply("proud")`, `__remi.setLive(false)`,
+  // `__remi.switchPet("closure")`.
+  window.__remi = { apply, setLive, switchPet, states: STATES, get state() { return state; } };
+}
+
+async function switchPet(requestedId) {
+  if (typeof requestedId !== "string" || !requestedId) return;
+  const seq = ++switchSeq;
+  if (requestedId === pack?.id) return;
+
+  const stage = document.createElement("div");
+  stage.className = "pet-stage";
+  root.appendChild(stage);
+  let nextPlayer;
+  try {
+    const nextPack = await loadPetPack({ requested: requestedId });
+    if (nextPack.id !== requestedId) {
+      throw new Error(`Pet "${requestedId}" is missing from the bundle`);
+    }
+    if (seq !== switchSeq) return;
+
+    nextPlayer = await mount(stage, nextPack.asset, nextPack.poses);
+    if (seq !== switchSeq) {
+      nextPlayer.dispose();
+      return;
+    }
+
+    nextPlayer.play(nextPack.poseFor(state), { transition: false });
+    for (const child of [...stage.children]) root.appendChild(child);
+    const prevPlayer = player;
+    pack = nextPack;
+    player = nextPlayer;
+    nextPlayer = null;
+    prevPlayer?.dispose();
+
+    tauri?.core?.invoke("set_pet", { id: nextPack.id }).catch((err) => {
+      console.error("could not save selected pet:", err);
+    });
+  } catch (err) {
+    nextPlayer?.dispose();
+    if (seq === switchSeq) {
+      console.error(err);
+      show(`Pet "${requestedId}": ${err.message}`, 8000);
+    }
+  } finally {
+    stage.remove();
+  }
 }
 
 /// Everything one `pet://state` carries: the pose, and whether that pose is still being heard.
 /// Rust decides both — this only draws them.
-function applyPayload(payload, opts) {
+function applyPayload(payload, options) {
   if (!payload) return;
   setLive(payload.live !== false);
-  apply(payload.state, opts);
+  apply(payload.state, options);
 }
 
 /// Grey and dim her while the shown session's connection is not delivering (see index.html). The
@@ -107,17 +139,13 @@ function setLive(live) {
   document.body.dataset.live = live ? "true" : "false";
 }
 
-function apply(next, opts) {
-  if (!next || !STATES.includes(next)) {
-    console.warn("ignoring unknown pet state:", next);
-    return;
-  }
-  state = next;
-  // On the body as well as in the renderer, so a treatment that belongs to *every* renderer can
-  // be a CSS rule rather than a third thing each of them has to remember to do — see the grey
-  // `offline` rule in index.html.
-  document.body.dataset.state = next;
-  renderer?.setState(next, opts);
+function apply(next, options) {
+  state = typeof next === "string" && next ? next : "idle";
+  // The window applies the grey `offline` treatment in index.html.
+  document.body.dataset.state = state;
+  const transition = options?.transition ?? hasApplied;
+  hasApplied = true;
+  player.play(pack.poseFor(state), { transition });
 }
 
 /// Right-clicking Remi opens the session menu. A webview cannot draw a native menu, so all this
@@ -189,12 +217,13 @@ function onKeyDown(event) {
 
   let next = null;
   const digit = Number.parseInt(event.key, 10);
+  const current = Math.max(0, STATES.indexOf(state));
   if (digit >= 1 && digit <= STATES.length) {
     next = STATES[digit - 1];
   } else if (event.key === "ArrowRight" || event.key === "ArrowDown") {
-    next = STATES[(STATES.indexOf(state) + 1) % STATES.length];
+    next = STATES[(current + 1) % STATES.length];
   } else if (event.key === "ArrowLeft" || event.key === "ArrowUp") {
-    next = STATES[(STATES.indexOf(state) + STATES.length - 1) % STATES.length];
+    next = STATES[(current + STATES.length - 1) % STATES.length];
   }
   if (!next) return;
 

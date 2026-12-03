@@ -1,4 +1,4 @@
-//! Minimal Spine viewer, built to answer one question: does `assets/spine-asset`
+//! Minimal Spine viewer, built to answer one question: does `assets/pets/remi/spine`
 //! already contain the seven animations we shipped as GIFs?
 //!
 //! Deliberately throwaway. It uses the official Spine 4.2 C runtime via
@@ -50,7 +50,7 @@ fn draw_checker(cell: f32) {
 async fn main() {
     let dir = std::env::args()
         .nth(1)
-        .unwrap_or_else(|| "../../assets/spine-asset".to_owned());
+        .unwrap_or_else(|| "../../assets/pets/remi/spine".to_owned());
     let dir = PathBuf::from(dir);
     // `Linear`: the viewer magnifies hard, where a bilinear tap is what keeps the art from
     // pixellating. The exporter wants `Nearest` for the opposite reason -- see `load`.

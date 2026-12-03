@@ -2801,6 +2801,7 @@ dependencies = [
  "gdk",
  "remi-core",
  "serde",
+ "serde_json",
  "tauri",
  "tauri-build",
  "tauri-nspanel",

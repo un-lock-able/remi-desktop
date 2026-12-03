@@ -38,7 +38,7 @@ struct Options {
 
 fn parse_args() -> Options {
     let mut opts = Options {
-        asset_dir: PathBuf::from("../../assets/spine-asset"),
+        asset_dir: PathBuf::from("../../assets/pets/remi/spine"),
         animation: "c".into(),
         time: 0.0,
         size: 256,

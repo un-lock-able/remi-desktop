@@ -1,0 +1,27 @@
+{
+  "spine": {
+    "runtimeVersion": "4.2",
+    "skeleton": "spine/skeleton.json",
+    "atlas": "spine/leimi.atlas",
+    "poses": {
+      "rest": { "tracks": ["a"] },
+      "read": { "tracks": ["a_win"] },
+      "think": { "tracks": ["b"] },
+      "write": { "tracks": ["d"] },
+      "wait": { "tracks": ["e"] },
+      "proud": { "tracks": ["c"] },
+      "background": { "tracks": ["a", "light"] }
+    }
+  },
+  "statePoses": {
+    "idle": "rest",
+    "offline": "rest",
+    "viewing": "read",
+    "thinking": "think",
+    "writing": "write",
+    "replying": "write",
+    "waiting_for_input": "wait",
+    "proud": "proud",
+    "background": "background"
+  }
+}

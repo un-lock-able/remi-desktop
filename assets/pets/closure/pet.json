@@ -1,0 +1,25 @@
+{
+  "spine": {
+    "runtimeVersion": "3.8",
+    "skeleton": "spine/skeleton.json",
+    "atlas": "spine/ac_s_closur_spine.atlas",
+    "poses": {
+      "rest": { "tracks": ["Idle"] },
+      "work": { "tracks": ["Special_B"] },
+      "wait": { "tracks": ["Interact"] },
+      "proud": { "tracks": ["Special_A"] },
+      "background": { "tracks": ["Talk"] }
+    }
+  },
+  "statePoses": {
+    "idle": "rest",
+    "offline": "rest",
+    "viewing": "work",
+    "thinking": "work",
+    "writing": "work",
+    "replying": "work",
+    "waiting_for_input": "wait",
+    "proud": "proud",
+    "background": "background"
+  }
+}

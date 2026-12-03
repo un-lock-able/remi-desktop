@@ -19,7 +19,14 @@ const DEBOUNCE: Duration = Duration::from_secs(1);
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Config {
-    pub renderer: Renderer,
+    // Accept the obsolete key until the next breaking config change.
+    #[serde(
+        rename = "renderer",
+        skip_serializing,
+        deserialize_with = "ignore_legacy_renderer"
+    )]
+    _legacy_renderer: (),
+    pub pet: String,
     pub size: Size,
     pub selection: SelectionConfig,
     pub window: WindowConfig,
@@ -29,7 +36,8 @@ pub struct Config {
 impl Default for Config {
     fn default() -> Self {
         Self {
-            renderer: Renderer::Spine,
+            _legacy_renderer: (),
+            pet: Self::DEFAULT_PET.into(),
             size: Size::default(),
             selection: SelectionConfig::Auto,
             window: WindowConfig::default(),
@@ -43,23 +51,10 @@ impl Default for Config {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Renderer {
-    #[default]
-    Spine,
-    Gif,
-}
-
-impl Renderer {
-    /// The name `ui/app.js` knows the renderer by. Rust never learns which one is active; it only
-    /// relays the user's choice.
-    pub fn as_query(self) -> &'static str {
-        match self {
-            Renderer::Spine => "spine",
-            Renderer::Gif => "gif",
-        }
-    }
+fn ignore_legacy_renderer<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<(), D::Error> {
+    serde::de::IgnoredAny::deserialize(deserializer).map(drop)
 }
 
 /// The window's edge length: `"large"`, `"medium"`, `"small"`, or a number of logical pixels for
@@ -235,6 +230,8 @@ pub enum ConnectionKind {
 }
 
 impl Config {
+    pub const DEFAULT_PET: &str = "remi";
+
     pub fn path() -> Option<PathBuf> {
         let dirs = ProjectDirs::from("moe", "anything", "remi")?;
         Some(dirs.config_dir().join("config.toml"))
@@ -330,7 +327,6 @@ mod tests {
     fn reads_the_documented_file_shape() {
         // The documented file shape, using only the connection kinds implemented so far.
         let text = r#"
-            renderer = "spine"
             size = "medium"
             selection = "auto"
 
@@ -352,7 +348,6 @@ mod tests {
             host = "work.example"
         "#;
         let config: Config = toml::from_str(text).unwrap();
-        assert_eq!(config.renderer, Renderer::Spine);
         assert_eq!(config.size, Size::Named(NamedSize::Medium));
         assert_eq!(config.window.x, Some(1620.0));
         // Absent from the file, as it is from every config written before the menu bar icon
@@ -363,6 +358,35 @@ mod tests {
         // A connection is named after the host unless the file says otherwise.
         assert_eq!(config.connections[1].ssh_host(), "theresa");
         assert_eq!(config.connections[2].ssh_host(), "work.example");
+    }
+
+    #[test]
+    fn ignores_the_legacy_renderer_without_saving_it() {
+        let settings = r#"
+            size = 300
+
+            [window]
+            x = 1620
+            y = 820
+
+            [[connections]]
+            name = "work"
+            kind = "ssh"
+            host = "work.example"
+        "#;
+        let expected: Config = toml::from_str(settings).unwrap();
+        assert_eq!(expected.pet, "remi");
+        let selected: Config = toml::from_str(&format!("pet = \"other\"\n{settings}")).unwrap();
+        assert_eq!(selected.pet, "other");
+        for renderer in ["spine", "gif", "unrecognized"] {
+            let old = format!("renderer = {renderer:?}\n{settings}");
+            let config: Config = toml::from_str(&old).unwrap();
+            assert_eq!(config, expected);
+            let saved = toml::to_string_pretty(&config).unwrap();
+            assert!(!saved.contains("renderer"));
+            assert_eq!(toml::from_str::<Config>(&saved).unwrap(), expected);
+        }
+        assert!(toml::from_str::<Config>(&format!("render = \"gif\"\n{settings}")).is_err());
     }
 
     #[test]

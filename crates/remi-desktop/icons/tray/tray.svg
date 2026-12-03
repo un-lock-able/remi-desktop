@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 22 22" width="22" height="22">
   <!-- Menu bar glyph: the rounded four-pointed star from Remi's hair ornament
-       (assets/spine-asset/images/A_发饰_b.png), reduced to a single solid shape.
+       (assets/pets/remi/source/images/A_发饰_b.png), reduced to a single solid shape.
        Black on transparent so macOS can treat it as a template image and tint it
        for light/dark menu bars.
 

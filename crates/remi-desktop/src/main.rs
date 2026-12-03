@@ -11,26 +11,37 @@ mod window;
 
 use std::sync::{Arc, Mutex};
 
+use serde::Serialize;
 use tauri::{LogicalPosition, Manager};
 
 use crate::bridge::{Bridge, StatePayload};
 use crate::config::{Config, Saver};
 
-/// Which renderer `ui/app.js` should mount. Asked for rather than baked into the URL so that
-/// changing it is a config edit, not a rebuild — and Rust still never learns which one is running.
-#[tauri::command]
-fn renderer(config: tauri::State<'_, Arc<Mutex<Config>>>) -> &'static str {
-    config
-        .lock()
-        .expect("config mutex poisoned")
-        .renderer
-        .as_query()
-}
-
 /// The pose to show right now, for a webview that has only just started listening.
 #[tauri::command]
 fn pet_state(bridge: tauri::State<'_, Bridge>) -> StatePayload {
     bridge.current()
+}
+
+#[derive(Serialize)]
+struct PetSelection {
+    requested: String,
+    fallback: &'static str,
+}
+
+/// The configured pet and the default to use when that pack is unavailable.
+#[tauri::command]
+fn pet_selection(config: tauri::State<'_, Arc<Mutex<Config>>>) -> PetSelection {
+    PetSelection {
+        requested: config.lock().expect("config mutex poisoned").pet.clone(),
+        fallback: Config::DEFAULT_PET,
+    }
+}
+
+/// Persists the active pet after the webview has mounted and swapped to it.
+#[tauri::command]
+fn set_pet(app: tauri::AppHandle, id: String) {
+    menu::set_pet(&app, id);
 }
 
 /// Opens the session menu, which `ui/app.js` asks for when the pet is right-clicked. A webview
@@ -86,8 +97,9 @@ fn main() {
 
     builder
         .invoke_handler(tauri::generate_handler![
-            renderer,
             pet_state,
+            pet_selection,
+            set_pet,
             context_menu,
             change_size
         ])

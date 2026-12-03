@@ -14,7 +14,7 @@ use rusty_spine::{Atlas, AnimationStateData, SkeletonJson};
 /// Stashed on each atlas page so `attachment_renderer_object` can hand it back.
 pub struct SpineTex(pub Texture2D);
 
-/// Find the `.atlas` and `.json` in `dir` so we don't hardcode the Chinese filename.
+/// Find the atlas and skeleton JSON in an export directory.
 pub fn find_assets(dir: &Path) -> (PathBuf, PathBuf) {
     let (mut atlas, mut json) = (None, None);
     let entries =
