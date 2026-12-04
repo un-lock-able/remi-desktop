@@ -4,7 +4,7 @@ mod setup;
 
 use std::io::{self, IsTerminal, Write};
 use std::panic;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::thread;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -72,6 +72,7 @@ impl Command {
 // falling back to the directory the hook was started in.
 #[derive(Args)]
 struct SignalArgs {
+    #[arg(value_enum)]
     event: SignalEvent,
     /// How remi-hook should interpret the input from stdin.
     #[arg(long)]
@@ -91,6 +92,8 @@ enum Harness {
     ClaudeCode,
     /// Codex, through lifecycle hooks in hooks.json.
     Codex,
+    /// Google Antigravity, through named lifecycle hooks in hooks.json.
+    Antigravity,
     /// OpenCode, through a plugin.
     #[value(name = "opencode")]
     OpenCode,
@@ -104,14 +107,14 @@ impl From<Harness> for harness::Harness {
         match arg {
             Harness::ClaudeCode => harness::Harness::ClaudeCode,
             Harness::Codex => harness::Harness::Codex,
+            Harness::Antigravity => harness::Harness::Antigravity,
             Harness::OpenCode => harness::Harness::OpenCode,
             Harness::OhMyPi => harness::Harness::OhMyPi,
         }
     }
 }
 
-/// A harness event, named so it means the same thing for every harness. Each adapter
-/// translates its own hooks into these; only the reducer decides which pose they produce.
+/// The event named on the hook command line. The harness can refine its signal using stdin.
 #[derive(Clone, Copy, ValueEnum)]
 enum SignalEvent {
     /// The user submitted a prompt and the agent started on it. Remi: thinking.
@@ -135,10 +138,10 @@ enum SignalEvent {
     /// The user answered an approval prompt, before the tool it guarded runs. Remi returns
     /// to the pose held before the prompt. For harnesses that report the answer directly.
     ApprovalAnswered,
-    /// The agent finished its turn. Remi: proud, fading to idle — or, if a tool call in the
-    /// turn left work running in the background, background until the agent's next turn.
+    /// The agent's turn stopped. Remi normally shows proud, then idle, or background if work
+    /// is still running. The hook payload may indicate that the turn was interrupted.
     TurnEnd,
-    /// The user interrupted the turn. Remi rests until work resumes.
+    /// The harness explicitly reported a turn interruption. Remi rests until work resumes.
     TurnInterrupted,
     /// The session closed. Its record is removed, and the pet shows it offline.
     SessionEnd,
@@ -232,6 +235,7 @@ struct Env {
     /// Claude Code's user settings file.
     claude_settings: PathBuf,
     codex_settings: PathBuf,
+    antigravity_settings: PathBuf,
 }
 
 impl Env {
@@ -249,6 +253,7 @@ impl Env {
             exe: std::env::current_exe().ok(),
             claude_settings: setup::claude::settings_path()?,
             codex_settings: setup::codex::settings_path()?,
+            antigravity_settings: setup::antigravity::settings_path()?,
         })
     }
 }
@@ -273,7 +278,7 @@ fn main() -> ExitCode {
     // Worked out before `run` takes the command, and printed below whatever it did: the
     // harness is blocked on this process, and its answer is owed even when nothing was written.
     let hook_reply = match &cli.command {
-        Command::Signal(args) => harness::Harness::from(args.harness).hook_reply(),
+        Command::Signal(args) => harness::Harness::from(args.harness).hook_reply(args.event.into()),
         _ => None,
     };
     let harness_path = cli.command.is_harness_path();
@@ -318,18 +323,21 @@ fn run(command: Command, env: &Env) -> Result<(), Error> {
 fn signal(args: SignalArgs, env: &Env) -> Result<(), Error> {
     let harness = harness::Harness::from(args.harness);
     let harness_id = harness.id();
+    let command_signal = Signal::from(args.event);
 
     let stdin = io::stdin();
     // On a terminal, someone is typing the command by hand, and waiting for JSON they will
     // never send would look like a hang.
-    let input = if stdin.is_terminal() {
-        HookInput::default()
+    let (resolved_signal, input) = if stdin.is_terminal() {
+        (command_signal, HookInput::default())
     } else {
         // Bad input still leaves the flags and the hook's own directory to go on.
-        harness.read_input(stdin.lock()).unwrap_or_else(|err| {
-            tracing::warn!("ignoring hook input: {err}");
-            HookInput::default()
-        })
+        harness
+            .read_event(command_signal, stdin.lock())
+            .unwrap_or_else(|err| {
+                tracing::warn!("ignoring hook input: {err}");
+                (command_signal, HookInput::default())
+            })
     };
 
     let session = match args.session {
@@ -337,7 +345,6 @@ fn signal(args: SignalArgs, env: &Env) -> Result<(), Error> {
         None => input.session.ok_or(Error::NoSession)?,
     };
     let previous = read_previous(&env.store, &harness_id, &session);
-    let signal = Signal::from(args.event);
     let context = SessionContext {
         session,
         harness: harness_id,
@@ -347,8 +354,8 @@ fn signal(args: SignalArgs, env: &Env) -> Result<(), Error> {
         launched_background: input.launched_background,
     };
 
-    let update = signal.next_update(previous.as_ref(), context);
-    tracing::debug!("{signal:?}: {update:?}");
+    let update = resolved_signal.next_update(previous.as_ref(), context);
+    tracing::debug!("{resolved_signal:?}: {update:?}");
     env.store.apply(update)?;
     prune(&env.store);
     Ok(())
@@ -435,9 +442,11 @@ fn check(harness: Harness, env: &Env) -> Result<(), Error> {
     }
 
     let name = harness::Harness::from(harness).id();
-    let settings = match harness {
-        Harness::ClaudeCode => &env.claude_settings,
-        Harness::Codex => &env.codex_settings,
+    type InspectHooks = fn(&Path, &Path) -> Result<setup::Inspection, setup::Error>;
+    let (settings, inspect): (_, InspectHooks) = match harness {
+        Harness::ClaudeCode => (&env.claude_settings, setup::claude::inspect),
+        Harness::Codex => (&env.codex_settings, setup::codex::inspect),
+        Harness::Antigravity => (&env.antigravity_settings, setup::antigravity::inspect),
         Harness::OhMyPi => {
             let path = setup::omp::extension_path()?;
             if let Some(exe) = &env.exe {
@@ -457,10 +466,6 @@ fn check(harness: Harness, env: &Env) -> Result<(), Error> {
             return check_result(problems);
         }
         Harness::OpenCode => return Err(Error::NotImplemented("check --harness opencode")),
-    };
-    let inspect = match harness {
-        Harness::Codex => setup::codex::inspect,
-        _ => setup::claude::inspect,
     };
     let path = settings.display();
     match env.exe.as_deref() {
@@ -513,6 +518,7 @@ fn setup(args: SetupArgs, env: &Env) -> Result<(), Error> {
     let edit = match args.harness {
         Harness::ClaudeCode => setup::claude::install(&env.claude_settings, exe)?,
         Harness::Codex => setup::codex::install(&env.codex_settings, exe)?,
+        Harness::Antigravity => setup::antigravity::install(&env.antigravity_settings, exe)?,
         Harness::OhMyPi => setup::omp::install(&setup::omp::extension_path()?, exe)?,
         Harness::OpenCode => return Err(Error::NotImplemented("setup --harness opencode")),
     };
@@ -549,6 +555,11 @@ fn setup(args: SetupArgs, env: &Env) -> Result<(), Error> {
                 "codex: restart Codex and review/trust the Remi hooks with /hooks before they can run; check verifies the file, not Codex trust",
             )?;
         }
+        Harness::Antigravity => {
+            print_line(
+                "antigravity: restart Antigravity and use /hooks in agy to see the loaded hooks",
+            )?;
+        }
         Harness::OhMyPi => print_line("oh-my-pi: restart omp to load the extension")?,
         Harness::OpenCode => {}
     }
@@ -567,6 +578,7 @@ fn uninstall(harness: Harness, purge: bool, env: &Env) -> Result<(), Error> {
     let edit = match harness {
         Harness::ClaudeCode => setup::claude::uninstall(&env.claude_settings)?,
         Harness::Codex => setup::codex::uninstall(&env.codex_settings)?,
+        Harness::Antigravity => setup::antigravity::uninstall(&env.antigravity_settings)?,
         Harness::OhMyPi => setup::omp::uninstall(&setup::omp::extension_path()?)?,
         Harness::OpenCode => return Err(Error::NotImplemented("uninstall --harness opencode")),
     };

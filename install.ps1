@@ -1,4 +1,4 @@
-<#
+﻿<#
 install.ps1 — put `remi-hook.exe` on this Windows machine and configure a harness to call it.
 
 This is the Windows half of the download path; `install.sh` is the POSIX one, and on both the
@@ -148,7 +148,7 @@ Say "installed $target"
 # told which harness. Saying so is better than configuring the wrong agent silently.
 if ($args.Count -eq 0) {
     Say 'installed, but no harness was configured.'
-    Die 'pass --harness claude-code, codex or oh-my-pi, e.g. `--harness oh-my-pi --check`'
+    Die 'pass --harness claude-code, codex, antigravity, or oh-my-pi, e.g. `--harness codex --check`'
 }
 
 if (($env:PATH -split ';') -notcontains $prefix) {

@@ -3,10 +3,13 @@
 //! edit touches only what remi added, and a rewritten file keeps its previous version beside
 //! it.
 
+pub mod antigravity;
 pub mod claude;
 pub mod codex;
 mod json_hooks;
 pub mod omp;
+
+pub use json_hooks::Inspection;
 
 use std::fs;
 use std::io::{self, Write};
@@ -143,6 +146,8 @@ pub enum Error {
     Shape { path: PathBuf, what: String },
     #[error("this program's path {} is not valid UTF-8, so no hook command can name it", .0.display())]
     PathNotUtf8(PathBuf),
+    #[error("Antigravity's Windows hook runner expands variables in paths containing `%`: {}", .0.display())]
+    AntigravityWindowsPath(PathBuf),
 }
 
 impl Error {
