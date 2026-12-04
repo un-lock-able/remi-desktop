@@ -4,12 +4,14 @@
 //! Everything here uses the official Spine 4.2 C runtime via `rusty_spine`, so what comes out is
 //! what a real runtime would draw — no hand-rolled skinning to distrust.
 
+use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use macroquad::miniquad::{BlendFactor, BlendState, BlendValue, Equation};
 use macroquad::prelude::*;
 use rusty_spine::controller::SkeletonController;
-use rusty_spine::{Atlas, AnimationStateData, SkeletonJson};
+use rusty_spine::{AnimationStateData, Atlas, BlendMode, SkeletonData, SkeletonJson};
 
 /// Stashed on each atlas page so `attachment_renderer_object` can hand it back.
 pub struct SpineTex(pub Texture2D);
@@ -41,7 +43,7 @@ pub fn find_assets(dir: &Path) -> (PathBuf, PathBuf) {
 /// magnified in either of them — the exporter supersamples 4x, so even a 256px export renders
 /// internally at 1024, well past the ~421px at which this art is 1:1 — and `Nearest` at any
 /// magnification shows texel blocking along every edge.
-pub fn load(dir: &Path, filter: FilterMode) -> (SkeletonController, Vec<(String, f32)>) {
+pub fn load_data(dir: &Path, filter: FilterMode) -> (Arc<SkeletonData>, Vec<(String, f32)>) {
     rusty_spine::extension::set_create_texture_cb(move |page, path| {
         let bytes = std::fs::read(path).unwrap_or_else(|e| panic!("texture {path}: {e}"));
         let tex = Texture2D::from_file_with_format(&bytes, None);
@@ -68,6 +70,11 @@ pub fn load(dir: &Path, filter: FilterMode) -> (SkeletonController, Vec<(String,
         .collect();
     assert!(!animations.is_empty(), "skeleton has no animations");
 
+    (skeleton_data, animations)
+}
+
+pub fn load(dir: &Path, filter: FilterMode) -> (SkeletonController, Vec<(String, f32)>) {
+    let (skeleton_data, animations) = load_data(dir, filter);
     let controller = SkeletonController::new(
         skeleton_data.clone(),
         Arc::new(AnimationStateData::new(skeleton_data)),
@@ -95,13 +102,83 @@ pub fn bounds(controller: &mut SkeletonController) -> (f32, f32, f32, f32) {
     (x0, y0, x1, y1)
 }
 
+const ADDITIVE_VERTEX_SHADER: &str = r#"#version 100
+attribute vec3 position;
+attribute vec2 texcoord;
+attribute vec4 color0;
+
+varying lowp vec2 uv;
+varying lowp vec4 color;
+
+uniform mat4 Model;
+uniform mat4 Projection;
+
+void main() {
+    gl_Position = Projection * Model * vec4(position, 1.0);
+    color = color0 / 255.0;
+    uv = texcoord;
+}
+"#;
+
+const ADDITIVE_FRAGMENT_SHADER: &str = r#"#version 100
+varying lowp vec2 uv;
+varying lowp vec4 color;
+
+uniform sampler2D Texture;
+
+void main() {
+    gl_FragColor = color * texture2D(Texture, uv);
+}
+"#;
+
+fn additive_material() -> Material {
+    thread_local! {
+        static MAT: RefCell<Option<Material>> = const { RefCell::new(None) };
+    }
+    MAT.with(|cell| {
+        if let Some(m) = cell.borrow().as_ref() {
+            return m.clone();
+        }
+        let m = load_material(
+            ShaderSource::Glsl {
+                vertex: ADDITIVE_VERTEX_SHADER,
+                fragment: ADDITIVE_FRAGMENT_SHADER,
+            },
+            MaterialParams {
+                pipeline_params: PipelineParams {
+                    color_blend: Some(BlendState::new(
+                        Equation::Add,
+                        BlendFactor::Value(BlendValue::SourceAlpha),
+                        BlendFactor::One,
+                    )),
+                    ..Default::default()
+                },
+                ..Default::default()
+            },
+        )
+        .expect("failed to load additive material");
+        *cell.borrow_mut() = Some(m.clone());
+        m
+    })
+}
+
 /// Draws the skeleton in world space, for a caller that has set a [`Camera2D`]. Spine is Y-up and
 /// so is macroquad's camera space, so unlike the viewer's screen-space loop there is no flip here.
 pub fn draw_world(controller: &mut SkeletonController) {
+    let mut using_additive = false;
     for r in controller.renderables() {
         let Some(obj) = r.attachment_renderer_object else {
             continue;
         };
+        let want_additive = r.blend_mode == BlendMode::Additive;
+        if want_additive != using_additive {
+            if want_additive {
+                gl_use_material(&additive_material());
+            } else {
+                gl_use_default_material();
+            }
+            using_additive = want_additive;
+        }
         let tex = unsafe { &*(obj as *const SpineTex) };
         let tint = Color::new(r.color.r, r.color.g, r.color.b, r.color.a);
         let vertices: Vec<Vertex> = r
@@ -115,5 +192,8 @@ pub fn draw_world(controller: &mut SkeletonController) {
             indices: r.indices.clone(),
             texture: Some(tex.0.clone()),
         });
+    }
+    if using_additive {
+        gl_use_default_material();
     }
 }
