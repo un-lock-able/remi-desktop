@@ -13,6 +13,7 @@ use std::sync::{Arc, Mutex};
 
 use serde::Serialize;
 use tauri::{LogicalPosition, Manager};
+use tauri_plugin_autostart::MacosLauncher;
 
 use crate::bridge::{Bridge, StatePayload};
 use crate::config::{Config, Saver};
@@ -88,7 +89,10 @@ fn main() {
     let config = Arc::new(Mutex::new(loaded));
     let saver = Saver::start();
 
-    let builder = tauri::Builder::default();
+    let builder = tauri::Builder::default().plugin(tauri_plugin_autostart::init(
+        MacosLauncher::LaunchAgent,
+        None,
+    ));
     // The pet window is reclassed into an `NSPanel` in `window::follow_fullscreen`, which is the
     // only way macOS lets her draw over a full-screen app. The plugin owns the panel registry
     // that conversion goes through, so it has to be registered before `setup` runs.
