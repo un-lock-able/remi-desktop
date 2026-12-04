@@ -6,6 +6,7 @@
 pub mod claude;
 pub mod codex;
 mod json_hooks;
+pub mod omp;
 
 use std::fs;
 use std::io::{self, Write};
@@ -153,10 +154,10 @@ impl Error {
         }
     }
 
-    fn shape(path: &Path, what: String) -> Self {
+    fn shape(path: &Path, what: impl Into<String>) -> Self {
         Self::Shape {
             path: path.to_owned(),
-            what,
+            what: what.into(),
         }
     }
 }

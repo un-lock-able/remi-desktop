@@ -136,7 +136,7 @@ say "installed $TARGET"
 # told which harness. Saying so is better than configuring the wrong agent silently.
 if [ "$#" -eq 0 ]; then
     say "installed, but no harness was configured."
-    die "pass --harness claude-code or --harness codex, e.g. \`sh -s -- --harness claude-code --check\`"
+    die "pass --harness claude-code, codex or oh-my-pi, e.g. \`sh -s -- --harness oh-my-pi --check\`"
 fi
 
 # By absolute path, never by name: `~/.local/bin` is frequently missing from a non-interactive

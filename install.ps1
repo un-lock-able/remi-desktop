@@ -148,7 +148,7 @@ Say "installed $target"
 # told which harness. Saying so is better than configuring the wrong agent silently.
 if ($args.Count -eq 0) {
     Say 'installed, but no harness was configured.'
-    Die 'pass --harness claude-code or --harness codex, e.g. `--harness codex --check`'
+    Die 'pass --harness claude-code, codex or oh-my-pi, e.g. `--harness oh-my-pi --check`'
 }
 
 if (($env:PATH -split ';') -notcontains $prefix) {

@@ -94,6 +94,9 @@ enum Harness {
     /// OpenCode, through a plugin.
     #[value(name = "opencode")]
     OpenCode,
+    /// Oh My Pi, through its native extension API.
+    #[value(alias = "omp")]
+    OhMyPi,
 }
 
 impl From<Harness> for harness::Harness {
@@ -102,6 +105,7 @@ impl From<Harness> for harness::Harness {
             Harness::ClaudeCode => harness::Harness::ClaudeCode,
             Harness::Codex => harness::Harness::Codex,
             Harness::OpenCode => harness::Harness::OpenCode,
+            Harness::OhMyPi => harness::Harness::OhMyPi,
         }
     }
 }
@@ -434,6 +438,24 @@ fn check(harness: Harness, env: &Env) -> Result<(), Error> {
     let settings = match harness {
         Harness::ClaudeCode => &env.claude_settings,
         Harness::Codex => &env.codex_settings,
+        Harness::OhMyPi => {
+            let path = setup::omp::extension_path()?;
+            if let Some(exe) = &env.exe {
+                if setup::omp::installed(&path, exe)? {
+                    print_line(&format!(
+                        "{name}: extension installed at {}",
+                        path.display()
+                    ))?;
+                } else {
+                    problems += 1;
+                    print_line(&format!(
+                        "{name}: run `remi-hook setup --harness {name}` to configure {}",
+                        path.display()
+                    ))?;
+                }
+            }
+            return check_result(problems);
+        }
         Harness::OpenCode => return Err(Error::NotImplemented("check --harness opencode")),
     };
     let inspect = match harness {
@@ -470,6 +492,10 @@ fn check(harness: Harness, env: &Env) -> Result<(), Error> {
         },
     }
 
+    check_result(problems)
+}
+
+fn check_result(problems: usize) -> Result<(), Error> {
     if problems == 0 {
         Ok(())
     } else {
@@ -487,6 +513,7 @@ fn setup(args: SetupArgs, env: &Env) -> Result<(), Error> {
     let edit = match args.harness {
         Harness::ClaudeCode => setup::claude::install(&env.claude_settings, exe)?,
         Harness::Codex => setup::codex::install(&env.codex_settings, exe)?,
+        Harness::OhMyPi => setup::omp::install(&setup::omp::extension_path()?, exe)?,
         Harness::OpenCode => return Err(Error::NotImplemented("setup --harness opencode")),
     };
     match &edit.saved {
@@ -522,6 +549,7 @@ fn setup(args: SetupArgs, env: &Env) -> Result<(), Error> {
                 "codex: restart Codex and review/trust the Remi hooks with /hooks before they can run; check verifies the file, not Codex trust",
             )?;
         }
+        Harness::OhMyPi => print_line("oh-my-pi: restart omp to load the extension")?,
         Harness::OpenCode => {}
     }
     if args.check {
@@ -539,6 +567,7 @@ fn uninstall(harness: Harness, purge: bool, env: &Env) -> Result<(), Error> {
     let edit = match harness {
         Harness::ClaudeCode => setup::claude::uninstall(&env.claude_settings)?,
         Harness::Codex => setup::codex::uninstall(&env.codex_settings)?,
+        Harness::OhMyPi => setup::omp::uninstall(&setup::omp::extension_path()?)?,
         Harness::OpenCode => return Err(Error::NotImplemented("uninstall --harness opencode")),
     };
     match &edit.saved {

@@ -20,6 +20,8 @@ pub enum Harness {
     Codex,
     /// OpenCode, through a plugin.
     OpenCode,
+    /// Oh My Pi, through its native extension events.
+    OhMyPi,
 }
 
 impl Harness {
@@ -30,6 +32,7 @@ impl Harness {
             Harness::ClaudeCode => "claude-code",
             Harness::Codex => "codex",
             Harness::OpenCode => "opencode",
+            Harness::OhMyPi => "oh-my-pi",
         };
         HarnessId::new(id).expect("built-in harness ids are valid")
     }
@@ -44,7 +47,7 @@ impl Harness {
             Harness::ClaudeCode => claude::REPLY,
             Harness::Codex => codex::REPLY,
             // Nothing reads a plugin call's stdout; it is not a process the agent waits on.
-            Harness::OpenCode => None,
+            Harness::OpenCode | Harness::OhMyPi => None,
         }
     }
 
@@ -66,7 +69,7 @@ impl Harness {
             }
             // The plugin passes everything as flags. Its stdin is never read, so a plugin that
             // leaves it open cannot keep the hook waiting.
-            Harness::OpenCode => Ok(HookInput::default()),
+            Harness::OpenCode | Harness::OhMyPi => Ok(HookInput::default()),
         }
     }
 }
@@ -115,7 +118,11 @@ mod tests {
     }
 
     #[test]
-    fn opencode_never_reads_stdin() {
+    fn extension_harnesses_never_read_stdin() {
+        assert_eq!(
+            Harness::OhMyPi.read_input(Untouchable).unwrap(),
+            HookInput::default()
+        );
         assert_eq!(
             Harness::OpenCode.read_input(Untouchable).unwrap(),
             HookInput::default()
@@ -158,6 +165,7 @@ mod tests {
         assert_eq!(Harness::Codex.hook_reply(), Some("{}"));
         assert_eq!(Harness::ClaudeCode.hook_reply(), None);
         assert_eq!(Harness::OpenCode.hook_reply(), None);
+        assert_eq!(Harness::OhMyPi.hook_reply(), None);
     }
 
     #[test]
@@ -166,5 +174,6 @@ mod tests {
         assert_eq!(Harness::ClaudeCode.id().as_str(), "claude-code");
         assert_eq!(Harness::Codex.id().as_str(), "codex");
         assert_eq!(Harness::OpenCode.id().as_str(), "opencode");
+        assert_eq!(Harness::OhMyPi.id().as_str(), "oh-my-pi");
     }
 }

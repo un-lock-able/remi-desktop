@@ -14,5 +14,4 @@ thiserror.workspace = true
 tracing.workspace = true
 tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
 
-[dev-dependencies]
 tempfile.workspace = true

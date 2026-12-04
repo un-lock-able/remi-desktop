@@ -316,7 +316,7 @@ fn program(hook_path: &Path, harness: Harness) -> Result<Program, Error> {
         // Claude Code validates its settings against a schema that forbids unknown keys in a
         // hook entry, and a file that fails it stops Claude Code with a dialog at session
         // start. OpenCode is configured by plugin, not by this editor.
-        Harness::ClaudeCode | Harness::OpenCode => None,
+        Harness::ClaudeCode | Harness::OpenCode | Harness::OhMyPi => None,
     };
     Ok(Program { posix, windows })
 }
