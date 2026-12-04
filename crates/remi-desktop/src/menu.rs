@@ -27,6 +27,7 @@ use tauri::menu::{
     Submenu, SubmenuBuilder,
 };
 use tauri::{AppHandle, Emitter, LogicalPosition, Manager, Wry};
+use tauri_plugin_autostart::ManagerExt;
 
 use crate::bridge::{Bridge, MenuSnapshot, Message};
 use crate::config::{Config, Connection, ConnectionKind, NamedSize, Saver, SelectionConfig, Size};
@@ -48,6 +49,8 @@ const SIZE: &str = "size:";
 // a moment before the click could have been describing a visibility that has since changed.
 const SHOW: &str = "show";
 const HIDE: &str = "hide";
+const AUTOSTART_ON: &str = "autostart:on";
+const AUTOSTART_OFF: &str = "autostart:off";
 const QUIT: &str = "quit";
 
 const PET_SELECT_EVENT: &str = "pet://select";
@@ -99,6 +102,7 @@ enum Action {
     /// Put the pet away, or bring her back. Reachable from the menu bar either way, which is
     /// the only reason hiding her is safe to offer at all.
     Visible(bool),
+    Autostart(bool),
     Quit,
 }
 
@@ -128,13 +132,9 @@ pub fn popup(app: &AppHandle, at: LogicalPosition<f64>) {
     }
 }
 
-/// The menu as the user sees it: this machine's sessions, then every machine the pet is watching
-/// as a row that opens, then the hosts it is not, then how to follow the newest session, then the
-/// pet's own settings.
-///
-/// **This machine's sessions are flat and first.** It is always connected, needs no configuring,
-/// and is where most sessions are — and one level reads faster than two for the rows the user
-/// actually picks from.
+/// The menu as the user sees it: this machine's sessions folded under Local sessions, then every
+/// remote machine the pet is watching as a row that opens, then the hosts it is not, then how to
+/// follow the newest session, then Settings (pet, size, launch at login) and visibility/quit.
 ///
 /// **Every watched machine is a submenu**, because a host is something to act on — disconnect,
 /// cancel a connection — and not merely a heading. What nesting costs is the glance that says
@@ -167,17 +167,23 @@ pub fn build(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
             .any(|name| name == connection.connection.as_str())
     };
 
-    let mut menu = MenuBuilder::new(app);
-
+    let mut local_sessions = SubmenuBuilder::new(app, "Local sessions");
+    let mut has_local_sessions = false;
     for connection in connections.iter().filter(|it| is_local(it)) {
-        if connection.harnesses.is_empty() {
-            let text = format!("{} — no sessions", connection.connection);
-            menu = menu.item(&MenuItemBuilder::new(text).enabled(false).build(app)?);
-        }
-        for item in sessions(app, connection, &selection, Some(&connection.connection))? {
-            menu = menu.item(&item);
+        for item in sessions(app, connection, &selection)? {
+            local_sessions = local_sessions.item(&item);
+            has_local_sessions = true;
         }
     }
+    if !has_local_sessions {
+        local_sessions = local_sessions.item(
+            &MenuItemBuilder::new("No local sessions")
+                .enabled(false)
+                .build(app)?,
+        );
+    }
+
+    let mut menu = MenuBuilder::new(app).item(&local_sessions.build()?);
 
     // Watched machines get a row each; the rest are one level further in, under Connect to a
     // host…, because a `~/.ssh/config` with nine hosts in it is a list of possibilities and not a
@@ -187,7 +193,6 @@ pub fn build(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
         .filter(|it| !is_local(it))
         .partition(|it| is_watched(it));
 
-    menu = menu.separator();
     for host in watched {
         menu = menu.item(&machine(app, host, &selection)?);
     }
@@ -235,6 +240,31 @@ pub fn build(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
         sizes = sizes.item(&item);
     }
 
+    let autostart_enabled = match app.autolaunch().is_enabled() {
+        Ok(enabled) => enabled,
+        Err(err) => {
+            tracing::warn!("checking launch-at-login state: {err}");
+            false
+        }
+    };
+    let autostart = CheckMenuItemBuilder::with_id(
+        if autostart_enabled {
+            AUTOSTART_OFF
+        } else {
+            AUTOSTART_ON
+        },
+        "Launch at Login",
+    )
+    .checked(autostart_enabled)
+    .build(app)?;
+
+    let settings = SubmenuBuilder::new(app, "Settings")
+        .item(&pet_menu.build()?)
+        .item(&sizes.build()?)
+        .separator()
+        .item(&autostart)
+        .build()?;
+
     // Taken from the config, which records what the user last asked for, rather than asked of the
     // window. On Linux a hide or show is only queued for the GTK loop, so the window still gives
     // the old answer when the tray is rebuilt straight after the click, and the row would need a
@@ -254,8 +284,7 @@ pub fn build(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
     menu.separator()
         .item(&follow)
         .separator()
-        .item(&pet_menu.build()?)
-        .item(&sizes.build()?)
+        .item(&settings)
         .text(visibility, visibility_text)
         .separator()
         .text(QUIT, "Quit Remi")
@@ -318,7 +347,7 @@ fn machine(
 
     // A lost connection keeps its sessions, with the pose each was last seen in; a disconnected
     // one has none, because nobody is listening to that machine at all.
-    let sessions = sessions(app, connection, selection, None)?;
+    let sessions = sessions(app, connection, selection)?;
     let had_sessions = !sessions.is_empty();
     for item in sessions {
         submenu = submenu.item(&item);
@@ -409,25 +438,19 @@ fn plural(count: usize) -> &'static str {
 }
 
 /// One checkable row per session on a connection, newest first.
-///
-/// `prefix` names the machine in each row, for the sessions listed flat; inside a machine's own
-/// submenu it is left off, because the row it opened from already said which machine this is.
 fn sessions(
     app: &AppHandle,
     connection: &ConnectionMenu,
     selection: &Selection,
-    prefix: Option<&ConnectionId>,
 ) -> tauri::Result<Vec<CheckMenuItem<Wry>>> {
     let name_harness = connection.harnesses.len() > 1;
     let mut items = Vec::new();
     for harness in &connection.harnesses {
         for entry in &harness.sessions {
-            let item = CheckMenuItemBuilder::with_id(
-                session_id(&entry.key),
-                row(prefix, entry, name_harness),
-            )
-            .checked(matches!(selection, Selection::Pinned(key) if *key == entry.key))
-            .build(app)?;
+            let item =
+                CheckMenuItemBuilder::with_id(session_id(&entry.key), row(entry, name_harness))
+                    .checked(matches!(selection, Selection::Pinned(key) if *key == entry.key))
+                    .build(app)?;
             items.push(item);
         }
     }
@@ -448,6 +471,7 @@ pub fn on_event(app: &AppHandle, id: &str) {
         Action::Pet(id) => request_pet(app, &id),
         Action::Resize(named) => resize(app, Size::Named(named)),
         Action::Visible(shown) => visible(app, shown),
+        Action::Autostart(enable) => set_autostart(app, enable),
         // The pet has no window to close and no dock icon, so this is the only way out.
         Action::Quit => app.exit(0),
     }
@@ -525,6 +549,18 @@ fn visible(app: &AppHandle, shown: bool) {
     crate::tray::refresh(app);
 }
 
+fn set_autostart(app: &AppHandle, enable: bool) {
+    let result = if enable {
+        app.autolaunch().enable()
+    } else {
+        app.autolaunch().disable()
+    };
+    if let Err(err) = result {
+        tracing::error!(enable, "updating launch-at-login: {err}");
+    }
+    crate::tray::refresh(app);
+}
+
 /// Asks the webview to switch to `id`. Persistence waits until the webview commits the switch
 /// (`set_pet`), so a failed load leaves the previous pet and config intact.
 fn request_pet(app: &AppHandle, id: &str) {
@@ -591,6 +627,12 @@ fn action(id: &str) -> Option<Action> {
     if id == HIDE {
         return Some(Action::Visible(false));
     }
+    if id == AUTOSTART_ON {
+        return Some(Action::Autostart(true));
+    }
+    if id == AUTOSTART_OFF {
+        return Some(Action::Autostart(false));
+    }
     // The whole of what follows is the connection's name, which is the user's to choose and so
     // the one part that may hold a `:`.
     if let Some(name) = id.strip_prefix(CONNECT) {
@@ -633,10 +675,9 @@ fn session_id(key: &SessionKey) -> String {
     )
 }
 
-/// One session's row: which machine it is on, what to call it, what it is doing, and — only when
-/// it has stopped adding up — that it has gone quiet. See [`STALE_AFTER`].
-fn row(connection: Option<&ConnectionId>, entry: &SessionEntry, name_harness: bool) -> String {
-    let machine = connection.map_or_else(String::new, |connection| format!("{connection} · "));
+/// One session's row: what to call it, what it is doing, and — only when it has stopped adding
+/// up — that it has gone quiet. See [`STALE_AFTER`].
+fn row(entry: &SessionEntry, name_harness: bool) -> String {
     let harness = if name_harness {
         format!(" ({})", entry.key.harness)
     } else {
@@ -648,7 +689,7 @@ fn row(connection: Option<&ConnectionId>, entry: &SessionEntry, name_harness: bo
         ""
     };
     format!(
-        "{machine}{name}{harness} — {pose}{quiet}",
+        "{name}{harness} — {pose}{quiet}",
         name = cut(&entry.label, NAME_MAX),
         pose = pose(entry.pose),
     )
@@ -808,9 +849,9 @@ mod tests {
     }
 
     #[test]
-    fn a_row_names_its_machine_only_where_the_menu_has_not_already() {
+    fn a_row_formats_session_name_harness_and_pose() {
         let entry = SessionEntry {
-            key: key("theresa", "claude-code", "s1"),
+            key: key("local", "claude-code", "s1"),
             label: "dotfiles".into(),
             pose: PetState::Writing,
             last_heard: Duration::from_secs(2),
@@ -822,12 +863,8 @@ mod tests {
             ),
         };
 
-        assert_eq!(
-            row(Some(&ConnectionId::new("local")), &entry, false),
-            "local · dotfiles — writing"
-        );
-        // Inside the machine's own submenu, the row it opened from already said which machine.
-        assert_eq!(row(None, &entry, false), "dotfiles — writing");
+        assert_eq!(row(&entry, false), "dotfiles — writing");
+        assert_eq!(row(&entry, true), "dotfiles (claude-code) — writing");
     }
 
     #[test]
@@ -844,13 +881,13 @@ mod tests {
                 0,
             ),
         };
-        assert_eq!(row(None, &entry, false), "dotfiles — writing, stale");
+        assert_eq!(row(&entry, false), "dotfiles — writing, stale");
 
         // Waiting on the user is not going quiet, however long it lasts — marking it would fire on
         // the ordinary case rather than on the one worth noticing.
         entry.pose = PetState::WaitingForInput;
         entry.last_heard = Duration::from_secs(60 * 60 * 9);
-        assert_eq!(row(None, &entry, false), "dotfiles — waiting");
+        assert_eq!(row(&entry, false), "dotfiles — waiting");
     }
 
     #[test]
@@ -861,6 +898,14 @@ mod tests {
         // whatever the pet happens to be doing by the time it lands.
         assert!(matches!(action(SHOW), Some(Action::Visible(true))));
         assert!(matches!(action(HIDE), Some(Action::Visible(false))));
+        assert!(matches!(
+            action(AUTOSTART_ON),
+            Some(Action::Autostart(true))
+        ));
+        assert!(matches!(
+            action(AUTOSTART_OFF),
+            Some(Action::Autostart(false))
+        ));
         assert!(matches!(
             action("size:large"),
             Some(Action::Resize(NamedSize::Large))
