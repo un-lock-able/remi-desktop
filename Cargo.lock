@@ -3026,6 +3026,7 @@ version = "0.1.7"
 dependencies = [
  "directories",
  "gdk",
+ "gtk",
  "remi-core",
  "serde",
  "serde_json",
