@@ -54,7 +54,7 @@ build() {
   # not always composite the transparent WebGL canvas the Spine renderer draws into, and that
   # failure is an invisible pet. It costs 8.5 MiB of embedded art. Drop the flag to build her
   # Spine-only, as macOS and Windows ship her.
-  cargo build --frozen --release -p remi-desktop --features gif-fallback
+  cargo build --frozen --release -p remi-desktop
 }
 
 package() {
