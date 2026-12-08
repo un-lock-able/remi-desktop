@@ -152,25 +152,54 @@ pub fn show(window: &WebviewWindow, shown: bool) {
 /// Remi is square and the renderer refits itself to whatever it is given, so one number is the
 /// whole of a resize. Logical pixels, so a size means the same thing on a Retina display as off it.
 ///
-/// ⚠️ On Linux, the window is made resizable for the length of the resize. GTK on Wayland pins a
-/// non-resizable window's min and max size to its current size, so a `set_size` on it is clamped
-/// straight back and silently does nothing — X11 window managers let it through, which is why this
-/// only ever showed on Wayland. tao applies the three requests in order on the GTK thread.
+/// ⚠️ On Linux, GTK3 needs three things for a non-resizable window to grow *and* shrink freely
+/// (including below 200px):
+///
+/// 1. `WebKitWebView` reports a preferred size of `0×0`, which makes `GtkWindow` fall back to its
+///    internal `NO_CONTENT_CHILD_NAT` (200px) natural size; setting `default_vbox`'s
+///    `size_request` to the target edge gives `GtkWindow` a matching preferred size.
+/// 2. `tao` sets `GtkWindow`'s `default_size` once from `tauri.conf.json` (260×260) and never
+///    updates it on `set_size`. A non-resizable `GtkWindow` will not shrink below `default_size`,
+///    so `set_default_size` has to move with the target edge.
+/// 3. GTK on Wayland pins a non-resizable window's min and max size to its current size, so the
+///    window is made resizable for the length of the `set_size` request.
 ///
 /// Kept Linux-only: on macOS `set_resizable` mutates `NSWindow`'s `styleMask`, which drops
 /// keyboard focus from the non-activating panel after every step, while `set_size` already works
 /// on a non-resizable window there.
 pub fn resize(window: &WebviewWindow, edge: f64) {
     #[cfg(target_os = "linux")]
-    if let Err(err) = window.set_resizable(true) {
-        tracing::warn!("unlocking window size: {err}");
+    {
+        let handle = window.clone();
+        let px = (edge.round() as i32).max(1);
+        if let Err(err) = window.run_on_main_thread(move || {
+            use gtk::prelude::{GtkWindowExt, WidgetExt};
+
+            match handle.default_vbox() {
+                Ok(vbox) => vbox.set_size_request(px, px),
+                Err(err) => tracing::warn!("setting container size request: {err}"),
+            }
+            match handle.gtk_window() {
+                Ok(win) => win.set_default_size(px, px),
+                Err(err) => tracing::warn!("setting default window size: {err}"),
+            }
+            if let Err(err) = handle.set_resizable(true) {
+                tracing::warn!("unlocking window size: {err}");
+            }
+            if let Err(err) = handle.set_size(LogicalSize::new(edge, edge)) {
+                tracing::warn!("setting window size: {err}");
+            }
+            if let Err(err) = handle.set_resizable(false) {
+                tracing::warn!("locking window size: {err}");
+            }
+        }) {
+            tracing::warn!("scheduling window resize: {err}");
+        }
     }
+
+    #[cfg(not(target_os = "linux"))]
     if let Err(err) = window.set_size(LogicalSize::new(edge, edge)) {
         tracing::warn!("setting window size: {err}");
-    }
-    #[cfg(target_os = "linux")]
-    if let Err(err) = window.set_resizable(false) {
-        tracing::warn!("locking window size: {err}");
     }
 }
 
