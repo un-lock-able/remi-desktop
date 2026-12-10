@@ -36,6 +36,12 @@ const HOOKS: &[Hook] = &[
         timeout: 5,
     },
     Hook {
+        event: "PreToolUse",
+        matcher: Some("^ask_question$"),
+        signal: SignalEvent::ApprovalAsked,
+        timeout: 5,
+    },
+    Hook {
         event: "PostToolUse",
         matcher: Some(".*"),
         signal: SignalEvent::ToolEnd,
@@ -195,4 +201,27 @@ fn hook_entry(event: &str, matcher: Option<&str>, handler: &Value) -> Option<Hoo
         command: command.to_owned(),
         command_windows: None,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn setup_registers_approval_asked_for_ask_question() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("hooks.json");
+        let executable = Path::new("remi-hook");
+        install(&path, executable).unwrap();
+
+        let settings = read_settings(&path).unwrap();
+        let hook = settings[GROUP]["PreToolUse"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|hook| hook["matcher"] == "^ask_question$")
+            .unwrap();
+        let command = hook["hooks"][0]["command"].as_str().unwrap();
+        assert!(command.ends_with(" signal approval-asked --harness antigravity"));
+    }
 }
