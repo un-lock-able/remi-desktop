@@ -190,6 +190,10 @@ mod tests {
             Some(r#"{"decision":"allow"}"#)
         );
         assert_eq!(
+            Harness::Antigravity.hook_reply(Signal::ApprovalAsked),
+            Some(r#"{"decision":"allow"}"#)
+        );
+        assert_eq!(
             Harness::Antigravity.hook_reply(Signal::TurnEnd),
             Some(r#"{"decision":"stop"}"#)
         );

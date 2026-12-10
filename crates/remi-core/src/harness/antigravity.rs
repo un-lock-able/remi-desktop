@@ -11,7 +11,7 @@ use crate::{record::SessionId, signal::Signal};
 pub(super) fn reply(command_signal: Signal) -> &'static str {
     match command_signal {
         // PreToolUse defers to the next hook or Antigravity's normal approval rules.
-        Signal::ReadStart | Signal::EditStart => r#"{"decision":"allow"}"#,
+        Signal::ReadStart | Signal::EditStart | Signal::ApprovalAsked => r#"{"decision":"allow"}"#,
         // The Stop hook uses TurnEnd on the command line, even when the payload reports failure.
         Signal::TurnEnd => r#"{"decision":"stop"}"#,
         _ => "{}",
